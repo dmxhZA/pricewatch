@@ -5,6 +5,7 @@ import app.pricewatch.data.db.AssetRow
 import app.pricewatch.data.db.DbWriter
 import app.pricewatch.data.model.Asset
 import app.pricewatch.data.model.AssetGroup
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,6 +63,9 @@ class WatchlistStore(private val dao: AssetDao, private val writer: DbWriter) {
     list.map { if (it.id == assetId) it.copy(label = label.trim().ifEmpty { null }) else it }
   }
 
+  /** Set by a failed write; the next write then saves the whole list instead of the changes. */
+  private val needsFullWrite = AtomicBoolean(false)
+
   /** Applies [transform] in memory, then saves only the rows that changed. */
   private fun update(transform: (List<Asset>) -> List<Asset>) {
     // Updates come from the UI and from background work; the lock keeps the saved changes in the
@@ -74,7 +78,17 @@ class WatchlistStore(private val dao: AssetDao, private val writer: DbWriter) {
       val newIds = new.mapTo(HashSet()) { it.id }
       val deletes = old.map { it.id }.filter { it !in newIds }
       val upserts = new.mapIndexedNotNull { i, asset -> if (old.getOrNull(i) == asset) null else AssetRow.of(asset, i) }
-      writer.submit { dao.apply(upserts, deletes) }
+      writer.submit {
+        try {
+          // Writes run in order, so the list captured here is the newest one written so far.
+          if (needsFullWrite.get()) dao.replaceAll(new.mapIndexed { i, a -> AssetRow.of(a, i) })
+          else dao.apply(upserts, deletes)
+          needsFullWrite.set(false)
+        } catch (e: Exception) {
+          needsFullWrite.set(true)
+          throw e
+        }
+      }
     }
   }
 

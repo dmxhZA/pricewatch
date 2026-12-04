@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "8d5d3338ab1d1f75e5c74e963c475938",
+    "identityHash": "58f15b4bcee94d2cb6b6a3bcbb553551",
     "entities": [
       {
         "tableName": "assets",
@@ -286,11 +286,29 @@
             "name"
           ]
         }
+      },
+      {
+        "tableName": "completed_imports",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`name` TEXT NOT NULL, PRIMARY KEY(`name`))",
+        "fields": [
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "name"
+          ]
+        }
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '8d5d3338ab1d1f75e5c74e963c475938')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '58f15b4bcee94d2cb6b6a3bcbb553551')"
     ]
   }
 }

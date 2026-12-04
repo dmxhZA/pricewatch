@@ -11,7 +11,7 @@ import java.io.File
  * charts and the encrypted API key. One SQLite file in the app's private storage.
  */
 @Database(
-  entities = [AssetRow::class, QuoteRow::class, ChartRow::class, CandleRow::class, SecretRow::class],
+  entities = [AssetRow::class, QuoteRow::class, ChartRow::class, CandleRow::class, SecretRow::class, CompletedImportRow::class],
   version = 1,
   exportSchema = true,
 )
@@ -23,6 +23,8 @@ abstract class PriceDatabase : RoomDatabase() {
   abstract fun charts(): ChartDao
 
   abstract fun secrets(): SecretDao
+
+  abstract fun imports(): ImportDao
 
   companion object {
     const val FILE_NAME = "pricewatch.db"

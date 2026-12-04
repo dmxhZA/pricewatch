@@ -1,10 +1,11 @@
 package app.pricewatch.data.secret
 
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Log
-import java.security.GeneralSecurityException
 import java.security.KeyStore
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -35,14 +36,20 @@ class KeystoreSecretCipher(private val alias: String = DEFAULT_ALIAS) : SecretCi
 
   override fun decrypt(name: String, blob: ByteArray): String? {
     if (blob.size < 1 + IV_BYTES + TAG_BYTES || blob[0] != VERSION) return null
+    // Any other failure, such as a KeyStoreException or ProviderException from a Keystore that is
+    // busy or not ready yet, is thrown: the value may decrypt next time.
+    val key = existingKey() ?: return null.also { Log.w(TAG, "No Keystore key for secret $name") }
     return try {
-      val key = existingKey() ?: return null
       val cipher = Cipher.getInstance(TRANSFORMATION)
       cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BYTES * 8, blob, 1, IV_BYTES))
       cipher.updateAAD(aad(name))
       String(cipher.doFinal(blob, 1 + IV_BYTES, blob.size - 1 - IV_BYTES), Charsets.UTF_8)
-    } catch (e: GeneralSecurityException) {
-      Log.w(TAG, "Could not decrypt secret $name", e)
+    } catch (e: AEADBadTagException) {
+      // Changed, moved to another name, or encrypted with a key that no longer exists.
+      Log.w(TAG, "Secret $name does not authenticate", e)
+      null
+    } catch (e: KeyPermanentlyInvalidatedException) {
+      Log.w(TAG, "Key for secret $name was invalidated", e)
       null
     }
   }

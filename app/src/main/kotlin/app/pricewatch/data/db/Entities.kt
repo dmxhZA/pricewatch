@@ -143,3 +143,7 @@ data class CandleRow(
  */
 @Entity(tableName = "secrets")
 class SecretRow(@PrimaryKey val name: String, @ColumnInfo(typeAffinity = ColumnInfo.BLOB) val value: ByteArray)
+
+/** A one-time import that has finished, so it is never repeated over later changes. */
+@Entity(tableName = "completed_imports")
+data class CompletedImportRow(@PrimaryKey val name: String)

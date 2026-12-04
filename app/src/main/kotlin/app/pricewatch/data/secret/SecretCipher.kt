@@ -8,6 +8,10 @@ package app.pricewatch.data.secret
 interface SecretCipher {
   fun encrypt(name: String, plain: String): ByteArray
 
-  /** The secret, or null if [blob] cannot be decrypted: damaged, tampered with, or its key is gone. */
+  /**
+   * The secret, or null if [blob] can never be decrypted: damaged, tampered with, or its key is
+   * gone for good. Throws if decryption failed for a reason that may pass, such as the Keystore
+   * being temporarily unavailable; the stored value must then be kept.
+   */
   fun decrypt(name: String, blob: ByteArray): String?
 }

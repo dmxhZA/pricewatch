@@ -1,5 +1,8 @@
 package app.pricewatch.data.store
 
+import android.database.sqlite.SQLiteFullException
+import app.pricewatch.data.db.AssetDao
+import app.pricewatch.data.db.AssetRow
 import app.pricewatch.data.db.DbWriter
 import app.pricewatch.data.db.SecretRow
 import app.pricewatch.data.model.AssetGroup
@@ -299,5 +302,115 @@ class StoresTest {
     assertFalse(File(folder.root, "watchlist.json").exists())
     assertFalse(File(folder.root, "quotes.json").exists())
     assertEquals(Settings(), settings().settings.value)
+  }
+
+  @Test
+  fun `a failed watchlist write is made good by the next one`() = runTest {
+    val db = openDatabase(folder.root)
+    var failNext = false
+    val flaky =
+      object : AssetDao by db.assets() {
+        override fun apply(upserts: List<AssetRow>, deletes: Collection<String>) {
+          if (failNext) {
+            failNext = false
+            throw SQLiteFullException("disk full")
+          }
+          db.assets().apply(upserts, deletes)
+        }
+      }
+    val store = WatchlistStore(flaky, writer())
+    store.add(Assets.apple)
+    runCurrent()
+
+    failNext = true
+    store.add(Assets.bitcoin) // lost on disk for now
+    runCurrent()
+    store.add(Assets.stock("IBM"))
+    runCurrent()
+
+    assertEquals(listOf("BTC-USD", "AAPL", "IBM"), watchlist().assets.value.map { it.symbol })
+  }
+
+  @Test
+  fun `a write that throws something other than a database error does not stop later writes`() = runTest {
+    val store = settings()
+    cipher.unavailable = true
+    store.setTwelveDataApiKey("k") // encryption fails in the background
+    runCurrent()
+    cipher.unavailable = false
+
+    val list = watchlist()
+    list.add(Assets.apple)
+    runCurrent()
+
+    assertEquals(listOf(Assets.apple), watchlist().assets.value)
+  }
+
+  @Test
+  fun `a Keystore that is temporarily unavailable does not delete the stored key`() = runTest {
+    settings().setTwelveDataApiKey("keep-me")
+    runCurrent()
+
+    cipher.unavailable = true
+    assertEquals("", settings().settings.value.twelveDataApiKey)
+    assertTrue(openDatabase(folder.root).secrets().get(SecretStore.TWELVE_DATA_API_KEY) != null)
+
+    cipher.unavailable = false
+    assertEquals("keep-me", settings().settings.value.twelveDataApiKey)
+  }
+
+  @Test
+  fun `a 1_1 key that could not be moved yet keeps working and survives other settings changes`() = runTest {
+    file("settings.json", """{"twelveDataApiKey":"legacy-key","autoRefreshSeconds":60}""")
+    cipher.unavailable = true
+    runImport()
+    cipher.unavailable = false
+
+    val store = settings()
+    assertEquals("the key from the file is used meanwhile", "legacy-key", store.settings.value.twelveDataApiKey)
+    store.setAutoRefreshSeconds(900)
+    runCurrent()
+    assertTrue(File(folder.root, "settings.json").readText().contains("legacy-key"))
+
+    runImport() // the next start, with the Keystore back
+    assertFalse(File(folder.root, "settings.json").readText().contains("legacy-key"))
+    assertEquals(Settings("legacy-key", 900), settings().settings.value)
+  }
+
+  @Test
+  fun `a key entered by the user replaces a 1_1 key that was never moved`() = runTest {
+    file("settings.json", """{"twelveDataApiKey":"legacy-key"}""")
+    cipher.unavailable = true
+    runImport()
+    cipher.unavailable = false
+
+    settings().setTwelveDataApiKey("new-key")
+    runCurrent()
+    runImport()
+
+    assertEquals("new-key", settings().settings.value.twelveDataApiKey)
+    assertFalse(File(folder.root, "settings.json").readText().contains("legacy-key"))
+  }
+
+  @Test
+  fun `a finished import is not repeated if its files are still there`() = runTest {
+    val oldWatchlist = """[{"provider":"TWELVE_DATA","symbol":"AAPL","name":"Apple Inc.","type":"STOCK"}]"""
+    file("watchlist.json", oldWatchlist)
+    file("settings.json", """{"twelveDataApiKey":"old-key"}""")
+    runImport()
+    val store = settings()
+    store.setTwelveDataApiKey("new-key")
+    watchlist().remove(Assets.apple.copy(exchange = null, currency = null).id)
+    runCurrent()
+
+    // As if deleting and rewriting the files had failed.
+    file("watchlist.json", oldWatchlist)
+    file("settings.json", """{"twelveDataApiKey":"old-key"}""")
+    runImport()
+
+    assertTrue(watchlist().assets.value.isEmpty())
+    assertEquals("new-key", settings().settings.value.twelveDataApiKey)
+    assertFalse(File(folder.root, "watchlist.json").exists())
+    assertFalse(File(folder.root, "settings.json").readText().contains("old-key"))
   }
 }

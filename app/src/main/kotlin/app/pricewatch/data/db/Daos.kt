@@ -18,10 +18,19 @@ interface AssetDao {
 
   @Query("DELETE FROM assets WHERE id IN (:ids)") fun delete(ids: Collection<String>)
 
+  @Query("DELETE FROM assets WHERE id NOT IN (:keep)") fun retainOnly(keep: Collection<String>)
+
   @Transaction
   fun apply(upserts: List<AssetRow>, deletes: Collection<String>) {
     if (deletes.isNotEmpty()) delete(deletes)
     if (upserts.isNotEmpty()) upsert(upserts)
+  }
+
+  /** Makes the table exactly [rows]: used after a failed write, when the last changes are unknown. */
+  @Transaction
+  fun replaceAll(rows: List<AssetRow>) {
+    retainOnly(rows.map { it.id })
+    upsert(rows)
   }
 }
 
@@ -75,4 +84,11 @@ interface SecretDao {
   @Upsert fun put(row: SecretRow)
 
   @Query("DELETE FROM secrets WHERE name = :name") fun delete(name: String)
+}
+
+@Dao
+interface ImportDao {
+  @Query("SELECT EXISTS(SELECT 1 FROM completed_imports WHERE name = :name)") fun isDone(name: String): Boolean
+
+  @Upsert fun markDone(row: CompletedImportRow)
 }

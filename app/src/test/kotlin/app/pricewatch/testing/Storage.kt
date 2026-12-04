@@ -4,6 +4,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.pricewatch.data.db.PriceDatabase
 import app.pricewatch.data.secret.SecretCipher
 import java.io.File
+import java.security.ProviderException
 
 /** Opens (or reopens, to simulate a restart) the app's database file in [dir]. Needs Robolectric. */
 fun openDatabase(dir: File): PriceDatabase =
@@ -15,10 +16,16 @@ fun openDatabase(dir: File): PriceDatabase =
  * or moved to another name.
  */
 class FakeCipher : SecretCipher {
-  override fun encrypt(name: String, plain: String): ByteArray =
-    "$name|$plain".toByteArray().map { (it.toInt() xor 0x5A).toByte() }.toByteArray()
+  /** While true, every call fails the way a Keystore that is temporarily unavailable does. */
+  var unavailable = false
+
+  override fun encrypt(name: String, plain: String): ByteArray {
+    if (unavailable) throw ProviderException("Keystore unavailable")
+    return "$name|$plain".toByteArray().map { (it.toInt() xor 0x5A).toByte() }.toByteArray()
+  }
 
   override fun decrypt(name: String, blob: ByteArray): String? {
+    if (unavailable) throw ProviderException("Keystore unavailable")
     val text = String(blob.map { (it.toInt() xor 0x5A).toByte() }.toByteArray())
     return if (text.startsWith("$name|")) text.removePrefix("$name|") else null
   }
