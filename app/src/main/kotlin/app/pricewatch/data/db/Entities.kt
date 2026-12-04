@@ -1,0 +1,145 @@
+package app.pricewatch.data.db
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+import app.pricewatch.data.model.Asset
+import app.pricewatch.data.model.AssetGroup
+import app.pricewatch.data.model.AssetType
+import app.pricewatch.data.model.Candle
+import app.pricewatch.data.model.ChangeBasis
+import app.pricewatch.data.model.ChartRange
+import app.pricewatch.data.model.Provider
+import app.pricewatch.data.model.Quote
+
+// Enums are stored by name, the same names the JSON files used, so renaming an enum constant needs
+// a migration.
+
+/** One watchlist entry. [position] is its place in the whole list, which is kept in display order. */
+@Entity(tableName = "assets")
+data class AssetRow(
+  @PrimaryKey val id: String,
+  val provider: Provider,
+  val symbol: String,
+  val name: String,
+  val type: AssetType,
+  val exchange: String?,
+  val currency: String?,
+  val label: String?,
+  @ColumnInfo(name = "asset_group") val group: AssetGroup,
+  val position: Int,
+) {
+  fun toAsset() = Asset(provider, symbol, name, type, exchange, currency, label, group)
+
+  companion object {
+    fun of(asset: Asset, position: Int) =
+      AssetRow(
+        asset.id,
+        asset.provider,
+        asset.symbol,
+        asset.name,
+        asset.type,
+        asset.exchange,
+        asset.currency,
+        asset.label,
+        asset.group,
+        position,
+      )
+  }
+}
+
+/** The latest quote of an asset. Kept by asset id, without a foreign key: it is only a cache. */
+@Entity(tableName = "quotes")
+data class QuoteRow(
+  @PrimaryKey @ColumnInfo(name = "asset_id") val assetId: String,
+  val price: Double,
+  val change: Double,
+  @ColumnInfo(name = "change_percent") val changePercent: Double,
+  @ColumnInfo(name = "change_basis") val changeBasis: ChangeBasis,
+  val open: Double?,
+  val high: Double?,
+  val low: Double?,
+  @ColumnInfo(name = "previous_close") val previousClose: Double?,
+  val volume: Double?,
+  @ColumnInfo(name = "year_low") val yearLow: Double?,
+  @ColumnInfo(name = "year_high") val yearHigh: Double?,
+  val currency: String?,
+  @ColumnInfo(name = "market_open") val marketOpen: Boolean?,
+  @ColumnInfo(name = "as_of_millis") val asOfMillis: Long?,
+  @ColumnInfo(name = "fetched_at_millis") val fetchedAtMillis: Long,
+) {
+  fun toQuote() =
+    Quote(
+      price,
+      change,
+      changePercent,
+      changeBasis,
+      open,
+      high,
+      low,
+      previousClose,
+      volume,
+      yearLow,
+      yearHigh,
+      currency,
+      marketOpen,
+      asOfMillis,
+      fetchedAtMillis,
+    )
+
+  companion object {
+    fun of(assetId: String, q: Quote) =
+      QuoteRow(
+        assetId,
+        q.price,
+        q.change,
+        q.changePercent,
+        q.changeBasis,
+        q.open,
+        q.high,
+        q.low,
+        q.previousClose,
+        q.volume,
+        q.yearLow,
+        q.yearHigh,
+        q.currency,
+        q.marketOpen,
+        q.asOfMillis,
+        q.fetchedAtMillis,
+      )
+  }
+}
+
+/** When the chart of an asset over a range was downloaded; its bars are in [CandleRow]. */
+@Entity(tableName = "charts", primaryKeys = ["asset_id", "chart_range"])
+data class ChartRow(
+  @ColumnInfo(name = "asset_id") val assetId: String,
+  @ColumnInfo(name = "chart_range") val range: ChartRange,
+  @ColumnInfo(name = "fetched_at_millis") val fetchedAtMillis: Long,
+)
+
+@Entity(tableName = "candles", primaryKeys = ["asset_id", "chart_range", "time_millis"])
+data class CandleRow(
+  @ColumnInfo(name = "asset_id") val assetId: String,
+  @ColumnInfo(name = "chart_range") val range: ChartRange,
+  @ColumnInfo(name = "time_millis") val timeMillis: Long,
+  val open: Double,
+  val high: Double,
+  val low: Double,
+  val close: Double,
+  val volume: Double?,
+) {
+  fun toCandle() = Candle(timeMillis, open, high, low, close, volume)
+
+  companion object {
+    fun of(assetId: String, range: ChartRange, c: Candle) =
+      CandleRow(assetId, range, c.timeMillis, c.open, c.high, c.low, c.close, c.volume)
+  }
+}
+
+/**
+ * A secret, such as an API key, encrypted by [app.pricewatch.data.secret.SecretCipher]. The value
+ * is never stored in the clear.
+ */
+@Entity(tableName = "secrets")
+class SecretRow(@PrimaryKey val name: String, @ColumnInfo(typeAffinity = ColumnInfo.BLOB) val value: ByteArray)

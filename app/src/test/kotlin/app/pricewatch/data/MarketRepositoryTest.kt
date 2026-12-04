@@ -10,8 +10,10 @@ import app.pricewatch.data.model.Provider
 import app.pricewatch.data.model.Quote
 import app.pricewatch.data.model.SearchResult
 import app.pricewatch.data.source.MarketDataSource
-import app.pricewatch.data.store.JsonStore
+import app.pricewatch.data.db.DbWriter
+import app.pricewatch.data.store.QuoteStore
 import app.pricewatch.testing.Assets
+import app.pricewatch.testing.openDatabase
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -24,15 +26,16 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.builtins.MapSerializer
-import kotlinx.serialization.builtins.serializer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class MarketRepositoryTest {
 
@@ -70,18 +73,17 @@ class MarketRepositoryTest {
 
   private class Fixture(val repository: MarketRepository, val stocks: ScriptedSource, val crypto: ScriptedSource)
 
-  private fun TestScope.fixture(file: File = File(folder.root, "quotes.json")): Fixture {
+  /** A repository on the database in [dir]; a second one on the same folder is a restart. */
+  private fun TestScope.fixture(dir: File = folder.root): Fixture {
     val stocks = ScriptedSource(Provider.TWELVE_DATA) { currentTime }
     val crypto = ScriptedSource(Provider.COINBASE) { currentTime }
-    val store =
-      JsonStore(
-        file,
-        MapSerializer(String.serializer(), Quote.serializer()),
-        emptyMap(),
-        backgroundScope,
-        StandardTestDispatcher(testScheduler),
-      )
-    return Fixture(MarketRepository(listOf(stocks, crypto), store) { currentTime }, stocks, crypto)
+    val db = openDatabase(dir)
+    val io = StandardTestDispatcher(testScheduler)
+    val writer = DbWriter(backgroundScope, io)
+    val repository = MarketRepository(listOf(stocks, crypto), QuoteStore(db.quotes(), writer), db.charts(), writer, io) {
+      currentTime
+    }
+    return Fixture(repository, stocks, crypto)
   }
 
   private val all = listOf(Assets.apple, Assets.bitcoin, Assets.euro)
@@ -221,16 +223,49 @@ class MarketRepositoryTest {
 
   @Test
   fun `quotes are kept on disk for the next start`() = runTest {
-    val file = File(folder.root, "quotes.json")
-    fixture(file).repository.refresh(all)
+    fixture().repository.refresh(all)
     runCurrent() // lets the background write finish
 
-    val reopened = fixture(file).repository
+    val reopened = fixture().repository
 
     assertEquals(all.map { it.id }.toSet(), reopened.quotes.value.keys)
+    assertEquals(100.0, reopened.quotes.value.getValue(Assets.apple.id).price, 0.0)
 
     reopened.retainOnly(setOf(Assets.bitcoin.id))
     assertEquals(setOf(Assets.bitcoin.id), reopened.quotes.value.keys)
+    runCurrent()
+    assertEquals(setOf(Assets.bitcoin.id), fixture().repository.quotes.value.keys)
+  }
+
+  @Test
+  fun `charts are kept on disk for the next start, while they are recent`() = runTest {
+    val first = fixture()
+    first.stocks.price = 42.0
+    val downloaded = first.repository.history(Assets.apple, ChartRange.YEAR)
+
+    val restarted = fixture()
+    assertEquals(downloaded, restarted.repository.history(Assets.apple, ChartRange.YEAR))
+    assertEquals("served from the database", 0, restarted.stocks.historyRequests)
+
+    advanceTimeBy(61 * 60_000L)
+    restarted.repository.history(Assets.apple, ChartRange.YEAR)
+    assertEquals("a stale chart is downloaded again", 1, restarted.stocks.historyRequests)
+  }
+
+  @Test
+  fun `charts of assets no longer listed are dropped`() = runTest {
+    val f = fixture()
+    f.repository.history(Assets.apple, ChartRange.YEAR)
+    f.repository.history(Assets.bitcoin, ChartRange.YEAR)
+
+    f.repository.retainOnly(setOf(Assets.bitcoin.id))
+    runCurrent()
+
+    val restarted = fixture()
+    restarted.repository.history(Assets.apple, ChartRange.YEAR)
+    restarted.repository.history(Assets.bitcoin, ChartRange.YEAR)
+    assertEquals(1, restarted.stocks.historyRequests)
+    assertEquals(0, restarted.crypto.historyRequests)
   }
 
   @Test

@@ -4,6 +4,8 @@ plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
   alias(libs.plugins.kotlin.serialization)
+  alias(libs.plugins.ksp)
+  alias(libs.plugins.room)
 }
 
 // The signing key and its password exist only on this machine, in files git ignores; see
@@ -90,6 +92,11 @@ android {
   }
 }
 
+room {
+  // Each database version's schema is kept in git, so migrations can be written and tested.
+  schemaDirectory("$projectDir/schemas")
+}
+
 dependencies {
   val composeBom = platform(libs.androidx.compose.bom)
   implementation(composeBom)
@@ -120,6 +127,10 @@ dependencies {
   implementation(libs.okhttp)
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.kotlinx.coroutines.android)
+
+  // Local database
+  implementation(libs.room.runtime)
+  ksp(libs.room.compiler)
 
   // Tests run on the JVM: plain unit tests, plus screen tests through Robolectric.
   testImplementation(libs.junit)

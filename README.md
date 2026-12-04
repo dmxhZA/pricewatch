@@ -3,8 +3,9 @@
 A small Android app for checking the prices of a personal list of stocks, ETFs, currency pairs and
 crypto once or a few times a day. It has a watchlist, a search screen for adding assets, a detail
 screen with a price chart (1D, 1W, 1M, 3M, 1Y, 5Y) and a settings screen. There is no server and
-no account: the watchlist, settings and last known prices are JSON files in the app's private
-storage on the phone.
+no account. Everything stays in the app's private storage on the phone: the watchlist, last known
+prices and recent charts in a SQLite database, the Twelve Data API key in the same database encrypted
+with a key held by the Android Keystore, and device preferences in `settings.json`.
 
 The watchlist is split into sections: Crypto, Stocks, Indices & ETFs, and Other (forex,
 commodities; shown only when used). When you add an asset you pick its section; the one that fits
@@ -55,6 +56,8 @@ The tests replace only the network, with responses recorded from the two real se
 
     app/src/main/kotlin/app/pricewatch/
       data/source/   Twelve Data and Coinbase clients, request rate limiter
-      data/store/    watchlist, settings and quote cache as JSON files
+      data/db/       Room (SQLite) database: watchlist, quotes, charts, encrypted secrets
+      data/secret/   API key encryption with the Android Keystore (AES-256-GCM)
+      data/store/    in-memory stores over the database, settings.json, import of 1.1's JSON files
       data/          MarketRepository: what to refresh and when, chart cache
       ui/            watchlist, search, detail (chart), settings screens

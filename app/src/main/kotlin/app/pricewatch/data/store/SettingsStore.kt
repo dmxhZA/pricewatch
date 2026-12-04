@@ -1,9 +1,14 @@
 package app.pricewatch.data.store
 
+import app.pricewatch.data.db.DbWriter
+import app.pricewatch.data.secret.SecretStore
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 
-@Serializable
+/** What the user has set in Settings. */
 data class Settings(
   /** Twelve Data API key; blank until the user enters one. */
   val twelveDataApiKey: String = "",
@@ -18,13 +23,40 @@ data class Settings(
   }
 }
 
-/** App preferences, persisted in `settings.json`. */
-class SettingsStore(private val store: JsonStore<Settings>) {
+/** The preferences kept in `settings.json`: this device's own choices, and never a secret. */
+@Serializable
+data class DevicePreferences(val autoRefreshSeconds: Int = Settings.DEFAULT_AUTO_REFRESH_SECONDS)
 
-  val settings: StateFlow<Settings>
-    get() = store.value
+/**
+ * App settings. The API key is stored encrypted in the database (see [SecretStore]); everything
+ * else is a device preference in `settings.json`.
+ */
+class SettingsStore(
+  private val preferences: JsonStore<DevicePreferences>,
+  private val secrets: SecretStore,
+  private val writer: DbWriter,
+) {
+  private val _settings =
+    MutableStateFlow(
+      Settings(
+        twelveDataApiKey = secrets.get(SecretStore.TWELVE_DATA_API_KEY).orEmpty(),
+        autoRefreshSeconds = preferences.value.value.autoRefreshSeconds,
+      )
+    )
 
-  fun setTwelveDataApiKey(key: String) = store.update { it.copy(twelveDataApiKey = key.trim()) }
+  val settings: StateFlow<Settings> = _settings.asStateFlow()
 
-  fun setAutoRefreshSeconds(seconds: Int) = store.update { it.copy(autoRefreshSeconds = seconds) }
+  fun setTwelveDataApiKey(key: String) {
+    val trimmed = key.trim()
+    synchronized(this) {
+      if (trimmed == _settings.value.twelveDataApiKey) return
+      _settings.update { it.copy(twelveDataApiKey = trimmed) }
+      writer.submit { secrets.put(SecretStore.TWELVE_DATA_API_KEY, trimmed) }
+    }
+  }
+
+  fun setAutoRefreshSeconds(seconds: Int) {
+    _settings.update { it.copy(autoRefreshSeconds = seconds) }
+    preferences.update { it.copy(autoRefreshSeconds = seconds) }
+  }
 }
