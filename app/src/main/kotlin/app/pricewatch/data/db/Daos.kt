@@ -1,6 +1,8 @@
 package app.pricewatch.data.db
 
 import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
@@ -39,6 +41,9 @@ interface QuoteDao {
   @Query("SELECT * FROM quotes") fun all(): List<QuoteRow>
 
   @Upsert fun upsert(rows: List<QuoteRow>)
+
+  /** Adds the quotes of assets that have none, keeping the stored ones. */
+  @Insert(onConflict = OnConflictStrategy.IGNORE) fun insertMissing(rows: List<QuoteRow>)
 
   @Query("DELETE FROM quotes WHERE asset_id NOT IN (:keep)") fun retainOnly(keep: Collection<String>)
 }

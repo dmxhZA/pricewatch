@@ -12,6 +12,7 @@ import app.pricewatch.data.source.CoinbaseSource
 import app.pricewatch.data.source.Http
 import app.pricewatch.data.source.OkHttpHttp
 import app.pricewatch.data.source.TwelveDataSource
+import app.pricewatch.data.store.ApiKeyStore
 import app.pricewatch.data.store.DevicePreferences
 import app.pricewatch.data.store.JsonStore
 import app.pricewatch.data.store.LegacyJsonImport
@@ -43,11 +44,11 @@ class AppContainer(
 
   private val writer = DbWriter(scope, ioDispatcher)
 
-  private val secrets = SecretStore(database.secrets(), cipher)
+  private val apiKeys = ApiKeyStore(database, SecretStore(database.secrets(), cipher))
 
   init {
     // Must run before the stores below read the database.
-    LegacyJsonImport(storageDir, database, secrets).run()
+    LegacyJsonImport(storageDir, database, apiKeys).run()
   }
 
   val settingsStore =
@@ -59,7 +60,7 @@ class AppContainer(
         scope,
         ioDispatcher,
       ),
-      secrets,
+      apiKeys,
       writer,
     )
 

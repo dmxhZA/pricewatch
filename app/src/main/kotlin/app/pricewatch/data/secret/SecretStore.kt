@@ -4,7 +4,7 @@ import android.util.Log
 import app.pricewatch.data.db.SecretDao
 import app.pricewatch.data.db.SecretRow
 
-/** Secrets kept encrypted in the database. Blocking: call [put] through the database writer. */
+/** Secrets kept encrypted in the database. Blocking: call at start-up or through the database writer. */
 class SecretStore(private val dao: SecretDao, private val cipher: SecretCipher) {
 
   /**
@@ -29,12 +29,7 @@ class SecretStore(private val dao: SecretDao, private val cipher: SecretCipher) 
       null
     }
 
-  /** Stores [value], or deletes the secret when it is blank. Throws if it cannot be saved. */
-  fun put(name: String, value: String) {
-    if (value.isBlank()) dao.delete(name) else dao.put(encrypted(name, value))
-  }
-
-  /** The row that stores [value], for writing together with other changes in one transaction. */
+  /** The row that stores [value]; it is written with the change it belongs to, in one transaction. */
   fun encrypted(name: String, value: String) = SecretRow(name, cipher.encrypt(name, value))
 
   companion object {

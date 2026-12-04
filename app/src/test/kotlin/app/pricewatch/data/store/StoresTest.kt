@@ -4,9 +4,12 @@ import android.database.sqlite.SQLiteFullException
 import app.pricewatch.data.db.AssetDao
 import app.pricewatch.data.db.AssetRow
 import app.pricewatch.data.db.DbWriter
+import app.pricewatch.data.db.QuoteRow
 import app.pricewatch.data.db.SecretRow
 import app.pricewatch.data.model.AssetGroup
 import app.pricewatch.data.model.AssetType
+import app.pricewatch.data.model.ChangeBasis
+import app.pricewatch.data.model.Quote
 import app.pricewatch.data.secret.SecretStore
 import app.pricewatch.testing.Assets
 import app.pricewatch.testing.FakeCipher
@@ -38,10 +41,16 @@ class StoresTest {
 
   private fun TestScope.writer() = DbWriter(backgroundScope, StandardTestDispatcher(testScheduler))
 
-  /** Each call opens the stores afresh from disk, like an app restart. */
-  private fun TestScope.watchlist() = WatchlistStore(openDatabase(folder.root).assets(), writer())
+  private fun apiKeys(): ApiKeyStore {
+    val db = openDatabase(folder.root)
+    return ApiKeyStore(db, SecretStore(db.secrets(), cipher))
+  }
 
-  private fun TestScope.settings(): SettingsStore {
+  /** Each call opens the stores afresh from disk, like an app restart. */
+  private fun TestScope.watchlist(dbWriter: DbWriter = writer()) =
+    WatchlistStore(openDatabase(folder.root).assets(), dbWriter)
+
+  private fun TestScope.settings(dbWriter: DbWriter = writer()): SettingsStore {
     val prefs =
       JsonStore(
         File(folder.root, LegacyJsonImport.SETTINGS_FILE),
@@ -50,12 +59,11 @@ class StoresTest {
         backgroundScope,
         StandardTestDispatcher(testScheduler),
       )
-    return SettingsStore(prefs, SecretStore(openDatabase(folder.root).secrets(), cipher), writer())
+    return SettingsStore(prefs, apiKeys(), dbWriter)
   }
 
   private fun runImport() {
-    val db = openDatabase(folder.root)
-    LegacyJsonImport(folder.root, db, SecretStore(db.secrets(), cipher)).run()
+    LegacyJsonImport(folder.root, openDatabase(folder.root), apiKeys()).run()
   }
 
   private fun file(name: String, text: String) = File(folder.root, name).apply { writeText(text) }
@@ -333,13 +341,15 @@ class StoresTest {
 
   @Test
   fun `a write that throws something other than a database error does not stop later writes`() = runTest {
-    val store = settings()
+    // One queue for both stores, as in the app: the watchlist write must run after the failure.
+    val dbWriter = writer()
+    val store = settings(dbWriter)
     cipher.unavailable = true
     store.setTwelveDataApiKey("k") // encryption fails in the background
     runCurrent()
     cipher.unavailable = false
 
-    val list = watchlist()
+    val list = watchlist(dbWriter)
     list.add(Assets.apple)
     runCurrent()
 
@@ -412,5 +422,75 @@ class StoresTest {
     assertEquals("new-key", settings().settings.value.twelveDataApiKey)
     assertFalse(File(folder.root, "watchlist.json").exists())
     assertFalse(File(folder.root, "settings.json").readText().contains("old-key"))
+  }
+
+  @Test
+  fun `a retried import keeps what the user changed after an earlier attempt failed`() = runTest {
+    // An earlier start could not import, and the user built a watchlist meanwhile.
+    val store = watchlist()
+    store.add(Assets.apple)
+    store.rename(Assets.apple.id, "Mine")
+    store.add(Assets.bitcoin)
+    runCurrent()
+    val db = openDatabase(folder.root)
+    db.quotes().upsert(listOf(QuoteRow.of(Assets.bitcoin.id, Quote(90_000.0, 0.0, 0.0, ChangeBasis.ROLLING_24H, fetchedAtMillis = 100))))
+    file(
+      "watchlist.json",
+      """
+      [
+        {"provider":"TWELVE_DATA","symbol":"AAPL","name":"Apple Inc.","type":"STOCK","exchange":"NASDAQ","currency":"USD"},
+        {"provider":"TWELVE_DATA","symbol":"SPY","name":"SPDR S&P 500 ETF Trust","type":"ETF","exchange":"NYSE"},
+        {"provider":"COINBASE","symbol":"ETH-USD","name":"Ethereum","type":"CRYPTO","exchange":"Coinbase"}
+      ]
+      """,
+    )
+    file(
+      "quotes.json",
+      """{"${Assets.bitcoin.id}":{"price":1.0,"change":0,"changePercent":0,"changeBasis":"ROLLING_24H","fetchedAtMillis":5}}""",
+    )
+
+    runImport()
+
+    val assets = watchlist().assets.value
+    assertEquals(listOf("BTC-USD", "ETH-USD", "AAPL", "SPY"), assets.map { it.symbol })
+    assertEquals("the user's name is kept", "Mine", assets.single { it.symbol == "AAPL" }.label)
+    assertEquals("the newer quote is kept", 90_000.0, db.quotes().all().single().price, 0.0)
+  }
+
+  @Test
+  fun `a key that fails to save does not lose the 1_1 key`() = runTest {
+    file("settings.json", """{"twelveDataApiKey":"legacy-key"}""")
+    cipher.unavailable = true
+    runImport()
+
+    settings().setTwelveDataApiKey("new-key") // cannot be encrypted either
+    runCurrent()
+    assertTrue(File(folder.root, "settings.json").readText().contains("legacy-key"))
+
+    cipher.unavailable = false
+    runImport() // the next start
+    assertEquals("legacy-key", settings().settings.value.twelveDataApiKey)
+  }
+
+  @Test
+  fun `a key the user saved is never replaced by the 1_1 key`() = runTest { keepsUsersChoiceOverLegacyKey("new-key") }
+
+  @Test
+  fun `a key the user cleared is never replaced by the 1_1 key`() = runTest { keepsUsersChoiceOverLegacyKey("") }
+
+  private fun TestScope.keepsUsersChoiceOverLegacyKey(choice: String) {
+    file("settings.json", """{"twelveDataApiKey":"legacy-key"}""")
+    cipher.unavailable = true
+    runImport()
+    cipher.unavailable = false
+
+    settings().setTwelveDataApiKey(choice)
+    runCurrent()
+    // As if removing the 1.1 key from the file had failed.
+    file("settings.json", """{"twelveDataApiKey":"legacy-key"}""")
+    runImport()
+
+    assertEquals(choice, settings().settings.value.twelveDataApiKey)
+    assertFalse(File(folder.root, "settings.json").readText().contains("legacy-key"))
   }
 }
