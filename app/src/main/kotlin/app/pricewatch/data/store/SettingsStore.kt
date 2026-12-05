@@ -56,7 +56,8 @@ class SettingsStore(
   fun setTwelveDataApiKey(key: String) {
     val trimmed = key.trim()
     synchronized(this) {
-      if (trimmed == _settings.value.twelveDataApiKey) return
+      // Saved even when it equals the value in memory: that value is set before it is saved, so it
+      // may be one whose save failed.
       _settings.update { it.copy(twelveDataApiKey = trimmed) }
       writer.submit {
         apiKeys.set(trimmed)
@@ -70,7 +71,7 @@ class SettingsStore(
   private fun initialApiKey(): String {
     apiKeys.get()?.let { return it }
     val legacy = preferences.value.value.legacyApiKey?.trim()
-    return if (legacy != null && !apiKeys.legacySettled()) legacy else ""
+    return if (legacy != null && apiKeys.legacyPending()) legacy else ""
   }
 
   fun setAutoRefreshSeconds(seconds: Int) {

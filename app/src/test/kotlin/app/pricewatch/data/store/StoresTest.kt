@@ -1,9 +1,11 @@
 package app.pricewatch.data.store
 
+import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteFullException
 import app.pricewatch.data.db.AssetDao
 import app.pricewatch.data.db.AssetRow
 import app.pricewatch.data.db.DbWriter
+import app.pricewatch.data.db.ImportDao
 import app.pricewatch.data.db.QuoteRow
 import app.pricewatch.data.db.SecretRow
 import app.pricewatch.data.model.AssetGroup
@@ -41,9 +43,19 @@ class StoresTest {
 
   private fun TestScope.writer() = DbWriter(backgroundScope, StandardTestDispatcher(testScheduler))
 
+  /** Set to make every read of the import records fail, as on a database that cannot be read. */
+  private var importRecordsUnreadable = false
+
   private fun apiKeys(): ApiKeyStore {
     val db = openDatabase(folder.root)
-    return ApiKeyStore(db, SecretStore(db.secrets(), cipher))
+    val imports =
+      object : ImportDao by db.imports() {
+        override fun isDone(name: String): Boolean {
+          if (importRecordsUnreadable) throw SQLiteException("cannot read")
+          return db.imports().isDone(name)
+        }
+      }
+    return ApiKeyStore(db, SecretStore(db.secrets(), cipher), imports)
   }
 
   /** Each call opens the stores afresh from disk, like an app restart. */
@@ -491,6 +503,42 @@ class StoresTest {
     runImport()
 
     assertEquals(choice, settings().settings.value.twelveDataApiKey)
+    assertFalse(File(folder.root, "settings.json").readText().contains("legacy-key"))
+  }
+
+  @Test
+  fun `a key whose save failed is saved when it is entered again`() = runTest {
+    val store = settings()
+    cipher.unavailable = true
+    store.setTwelveDataApiKey("k")
+    runCurrent()
+    cipher.unavailable = false
+
+    store.setTwelveDataApiKey("k") // the same value as in memory
+    runCurrent()
+
+    assertEquals("k", settings().settings.value.twelveDataApiKey)
+  }
+
+  @Test
+  fun `an unreadable import record neither imports nor uses the 1_1 key`() = runTest {
+    // The user cleared the key, but removing the 1.1 key from the file failed.
+    file("settings.json", """{"twelveDataApiKey":"legacy-key"}""")
+    cipher.unavailable = true
+    runImport()
+    cipher.unavailable = false
+    settings().setTwelveDataApiKey("")
+    runCurrent()
+    file("settings.json", """{"twelveDataApiKey":"legacy-key"}""")
+
+    importRecordsUnreadable = true
+    runImport()
+    assertNull(openDatabase(folder.root).secrets().get(SecretStore.TWELVE_DATA_API_KEY))
+    assertEquals("", settings().settings.value.twelveDataApiKey)
+
+    importRecordsUnreadable = false
+    runImport() // the next start
+    assertEquals("", settings().settings.value.twelveDataApiKey)
     assertFalse(File(folder.root, "settings.json").readText().contains("legacy-key"))
   }
 }

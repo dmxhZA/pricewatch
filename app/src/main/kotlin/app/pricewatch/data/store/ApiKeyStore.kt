@@ -2,6 +2,7 @@ package app.pricewatch.data.store
 
 import android.database.SQLException
 import app.pricewatch.data.db.CompletedImportRow
+import app.pricewatch.data.db.ImportDao
 import app.pricewatch.data.db.PriceDatabase
 import app.pricewatch.data.secret.SecretStore
 
@@ -15,30 +16,41 @@ import app.pricewatch.data.secret.SecretStore
  *
  * Blocking: call at start-up or through the database writer.
  */
-class ApiKeyStore(private val db: PriceDatabase, private val secrets: SecretStore) {
+class ApiKeyStore(
+  private val db: PriceDatabase,
+  private val secrets: SecretStore,
+  private val imports: ImportDao = db.imports(),
+) {
 
   /** The stored key, or null if there is none or it cannot be read right now. */
   fun get(): String? = secrets.get(NAME)
 
-  /** Whether the 1.1 key is settled. False if the database cannot say, so that key stays in use. */
-  fun legacySettled(): Boolean =
+  /**
+   * Whether the 1.1 key is known to still need moving, so it may be used meanwhile. False when it
+   * is settled, and also when the database cannot say: the user may have replaced or cleared it
+   * since, and their choice must win.
+   */
+  fun legacyPending(): Boolean =
     try {
-      db.imports().isDone(LEGACY)
+      !imports.isDone(LEGACY)
     } catch (_: SQLException) {
       false
     }
 
   /**
    * Moves the 1.1 key into the database, unless that is settled already. A key already stored is
-   * kept. Throws if it cannot be saved; it is then retried at the next start.
+   * kept. Throws if it cannot be saved, or if the database cannot say whether it is settled; it is
+   * then retried at the next start.
    */
   fun importLegacy(key: String?) {
-    if (legacySettled()) return
+    if (imports.isDone(LEGACY)) return
     // Encrypted before the transaction: a Keystore failure leaves everything as it was.
     val row = key?.trim()?.takeIf { it.isNotEmpty() }?.let { secrets.encrypted(NAME, it) }
     db.runInTransaction {
+      // Checked again in the transaction, so the decision and the write go together.
+      if (imports.isDone(LEGACY)) return@runInTransaction
       if (row != null && db.secrets().get(NAME) == null) db.secrets().put(row)
-      db.imports().markDone(CompletedImportRow(LEGACY))
+      imports.markDone(CompletedImportRow(LEGACY))
     }
   }
 
@@ -50,7 +62,7 @@ class ApiKeyStore(private val db: PriceDatabase, private val secrets: SecretStor
     val row = value.takeIf { it.isNotBlank() }?.let { secrets.encrypted(NAME, it) }
     db.runInTransaction {
       if (row != null) db.secrets().put(row) else db.secrets().delete(NAME)
-      db.imports().markDone(CompletedImportRow(LEGACY))
+      imports.markDone(CompletedImportRow(LEGACY))
     }
   }
 
