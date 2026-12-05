@@ -1,25 +1,31 @@
 package app.pricewatch.data.store
 
+import app.pricewatch.data.db.AssetDao
+import app.pricewatch.data.db.AssetRow
+import app.pricewatch.data.db.DbWriter
 import app.pricewatch.data.model.Asset
 import app.pricewatch.data.model.AssetGroup
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * The user's ordered list of assets, persisted in `watchlist.json`.
+ * The user's ordered list of assets, kept in memory and in the database's `assets` table.
  *
  * The list is kept in display order: entries of the same [AssetGroup] next to each other, groups in
  * the order they are shown, and the user's own order within each group. Prices are refreshed in
  * list order, so this also makes them arrive top to bottom.
  */
-class WatchlistStore(private val store: JsonStore<List<Asset>>) {
+class WatchlistStore(private val dao: AssetDao, private val writer: DbWriter) {
+
+  private val _assets = MutableStateFlow(dao.all().map { it.toAsset() })
+  val assets: StateFlow<List<Asset>> = _assets.asStateFlow()
 
   init {
-    // A file from before sections existed is in the user's mixed order; sort it once.
-    if (store.value.value != store.value.value.inDisplayOrder()) update { it }
+    // Should the stored order ever not be the display order, sort it once.
+    if (_assets.value != _assets.value.inDisplayOrder()) update { it }
   }
-
-  val assets: StateFlow<List<Asset>>
-    get() = store.value
 
   /**
    * Adds [asset] at the end of its group, or puts it at [index] (used to undo a removal). Ignored if
@@ -57,7 +63,34 @@ class WatchlistStore(private val store: JsonStore<List<Asset>>) {
     list.map { if (it.id == assetId) it.copy(label = label.trim().ifEmpty { null }) else it }
   }
 
-  private fun update(transform: (List<Asset>) -> List<Asset>) = store.update { transform(it).inDisplayOrder() }
+  /** Set by a failed write; the next write then saves the whole list instead of the changes. */
+  private val needsFullWrite = AtomicBoolean(false)
+
+  /** Applies [transform] in memory, then saves only the rows that changed. */
+  private fun update(transform: (List<Asset>) -> List<Asset>) {
+    // Updates come from the UI and from background work; the lock keeps the saved changes in the
+    // same order as the in-memory ones.
+    synchronized(this) {
+      val old = _assets.value
+      val new = transform(old).inDisplayOrder()
+      if (new == old) return
+      _assets.value = new
+      val newIds = new.mapTo(HashSet()) { it.id }
+      val deletes = old.map { it.id }.filter { it !in newIds }
+      val upserts = new.mapIndexedNotNull { i, asset -> if (old.getOrNull(i) == asset) null else AssetRow.of(asset, i) }
+      writer.submit {
+        try {
+          // Writes run in order, so the list captured here is the newest one written so far.
+          if (needsFullWrite.get()) dao.replaceAll(new.mapIndexed { i, a -> AssetRow.of(a, i) })
+          else dao.apply(upserts, deletes)
+          needsFullWrite.set(false)
+        } catch (e: Exception) {
+          needsFullWrite.set(true)
+          throw e
+        }
+      }
+    }
+  }
 
   private companion object {
     /** Stable, so the user's order within each group is kept. */

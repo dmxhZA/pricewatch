@@ -21,6 +21,7 @@ import androidx.compose.ui.test.swipeRight
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.pricewatch.data.model.AssetGroup
 import app.pricewatch.data.source.HttpResponse
+import app.pricewatch.testing.FakeCipher
 import app.pricewatch.testing.FakeHttp
 import app.pricewatch.testing.Request
 import app.pricewatch.testing.fixture
@@ -41,7 +42,12 @@ class TestApplication : PriceWatchApplication() {
   val http = FakeHttp(::recordedBackend)
 
   override val container: AppContainer by lazy {
-    AppContainer(storageDir = Files.createTempDirectory("pricewatch-test").toFile(), http = http)
+    AppContainer(
+      context = this,
+      storageDir = Files.createTempDirectory("pricewatch-test").toFile(),
+      http = http,
+      cipher = FakeCipher(),
+    )
   }
 }
 
