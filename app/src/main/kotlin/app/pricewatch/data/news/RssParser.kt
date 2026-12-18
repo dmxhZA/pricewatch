@@ -52,11 +52,13 @@ internal object RssParser {
 
   private fun toHeadline(fields: Map<String, String>): Headline? {
     val title = fields["title"]?.takeIf { it.isNotEmpty() } ?: return null
-    val link = fields["link"]?.takeIf { it.startsWith("https://") || it.startsWith("http://") } ?: return null
+    // A headline is only worth showing if its article can be opened.
+    val link = fields["link"] ?: return null
+    val site = webAddress(link) ?: return null
     return Headline(
       title = title,
       link = link,
-      publisher = fields["source"]?.takeIf { it.isNotEmpty() } ?: host(link),
+      publisher = fields["source"]?.takeIf { it.isNotEmpty() } ?: site.removePrefix("www."),
       publishedMillis = fields["pubDate"]?.let(::parseDate),
       summary = fields["description"]?.let(::plainText)?.takeIf { it.isNotEmpty() },
     )
@@ -70,10 +72,10 @@ internal object RssParser {
       null
     }
 
-  /** The link's site, or null when the link is not a well-formed address (a space in it, say). */
-  private fun host(link: String): String? =
+  /** The site of a well-formed http(s) address, or null for anything else (a space in it, say). */
+  private fun webAddress(link: String): String? =
     try {
-      URI(link).host?.removePrefix("www.")
+      URI(link).takeIf { it.scheme == "https" || it.scheme == "http" }?.host
     } catch (_: URISyntaxException) {
       null
     }
