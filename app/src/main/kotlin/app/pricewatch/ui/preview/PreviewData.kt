@@ -1,5 +1,6 @@
 package app.pricewatch.ui.preview
 
+import app.pricewatch.NewsArticle
 import app.pricewatch.data.model.Asset
 import app.pricewatch.data.model.AssetGroup
 import app.pricewatch.data.model.AssetType
@@ -106,6 +107,20 @@ internal object PreviewData {
           Headline("What analysts expect from Apple's next quarter", "https://example.com/2", "fool.com", ago(3 * 60)),
           Headline("Tech stocks rebound as memory makers rally", "https://example.com/3", "investors.com", ago(26 * 60)),
         ),
+    )
+
+  val newsArticle =
+    NewsArticle(
+      symbol = "AAPL",
+      title = "Apple expands chip partnership to build modems in Virginia",
+      link = "https://example.com/1",
+      publisher = "Reuters",
+      publishedMillis = ago(25),
+      summary =
+        "Micron Technology announced an expanded partnership with Apple to produce memory for Apple's in-house " +
+          "5G modems at its Manassas, Virginia facility, backed by about \$8.5 billion in purchase commitments " +
+          "and targeted production starting in 2028.",
+      source = "Yahoo Finance",
     )
 
   val detail =

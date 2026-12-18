@@ -87,5 +87,6 @@ internal object RssParser {
   }
 
   private val FIELDS = setOf("title", "link", "pubDate", "description", "source")
-  private const val MAX_SUMMARY = 280
+  /** Long enough for Yahoo's summaries (up to about 500 characters), short enough for one screen. */
+  private const val MAX_SUMMARY = 1200
 }

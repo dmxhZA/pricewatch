@@ -13,3 +13,17 @@ import kotlinx.serialization.Serializable
 @Serializable data class Detail(val assetId: String) : NavKey
 
 @Serializable data object AppSettings : NavKey
+
+/** One news story's overview: what the feed says about it, with a link to the full article. */
+@Serializable
+data class NewsArticle(
+  /** The asset whose news this is, for example `AAPL`. */
+  val symbol: String,
+  val title: String,
+  val link: String,
+  val publisher: String? = null,
+  val publishedMillis: Long? = null,
+  val summary: String? = null,
+  /** The name of the feed it came from, for example "Yahoo Finance". */
+  val source: String,
+) : NavKey
