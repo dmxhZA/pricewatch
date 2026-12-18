@@ -1,8 +1,5 @@
 package app.pricewatch.ui.detail
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,7 +52,11 @@ import app.pricewatch.data.model.ChangeBasis
 import app.pricewatch.data.model.ChartRange
 import app.pricewatch.data.model.Quote
 import app.pricewatch.ui.common.ChangeLabel
+import app.pricewatch.NewsArticle
+import app.pricewatch.data.news.Headline
+import app.pricewatch.data.news.NewsSource
 import app.pricewatch.ui.common.appContainer
+import app.pricewatch.ui.common.openInBrowser
 import app.pricewatch.ui.common.details
 import app.pricewatch.ui.common.secondsUntil
 import app.pricewatch.ui.common.shortMessage
@@ -66,7 +67,7 @@ import app.pricewatch.ui.theme.PriceWatchTheme
 import kotlinx.coroutines.delay
 
 @Composable
-fun DetailRoute(assetId: String, onBack: () -> Unit) {
+fun DetailRoute(assetId: String, onBack: () -> Unit, onOpenNews: (NewsArticle) -> Unit) {
   val container = appContainer()
   val viewModel = viewModel {
     DetailViewModel(assetId, container.watchlistStore, container.repository, container.settingsStore, container.news)
@@ -93,11 +94,24 @@ fun DetailRoute(assetId: String, onBack: () -> Unit) {
     onRetryChart = viewModel::retryChart,
     onBack = onBack,
     onRetryNews = viewModel::retryNews,
-    onOpenLink = { link ->
-      try {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
-      } catch (_: ActivityNotFoundException) {
-        // No browser installed; nothing else can show the article.
+    onOpenHeadline = { headline ->
+      // Yahoo gives each story a summary worth a page of its own; Google gives none, so its
+      // headlines go straight to the article.
+      val source = state.news.source
+      if (source == NewsSource.YAHOO) {
+        onOpenNews(
+          NewsArticle(
+            symbol = state.asset?.symbol.orEmpty(),
+            title = headline.title,
+            link = headline.link,
+            publisher = headline.publisher,
+            publishedMillis = headline.publishedMillis,
+            summary = headline.summary,
+            source = source.label,
+          )
+        )
+      } else {
+        context.openInBrowser(headline.link)
       }
     },
   )
@@ -111,7 +125,7 @@ fun DetailScreen(
   onRetryChart: () -> Unit,
   onBack: () -> Unit,
   onRetryNews: () -> Unit = {},
-  onOpenLink: (String) -> Unit = {},
+  onOpenHeadline: (Headline) -> Unit = {},
 ) {
   val asset = state.asset
   Scaffold(
@@ -138,7 +152,7 @@ fun DetailScreen(
       ChartSection(asset, state, onSelectRange, onRetryChart)
       Spacer(Modifier.height(24.dp))
       state.quote?.let { Statistics(asset, it) }
-      NewsSection(asset.symbol, state.news, onRetryNews, onOpenLink)
+      NewsSection(asset.symbol, state.news, onRetryNews, onOpenHeadline)
       Text(
         "Prices from ${asset.provider.label}. They can be delayed and are for information only.",
         style = MaterialTheme.typography.bodySmall,

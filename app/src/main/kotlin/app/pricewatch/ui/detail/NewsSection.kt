@@ -44,7 +44,7 @@ internal fun NewsSection(
   symbol: String,
   news: NewsUiState,
   onRetry: () -> Unit,
-  onOpen: (String) -> Unit,
+  onOpen: (Headline) -> Unit,
 ) {
   if (news.source == NewsSource.OFF) return
   val nowMillis = currentTime()
@@ -103,11 +103,11 @@ private fun currentTime(): Long {
 }
 
 @Composable
-private fun HeadlineRow(headline: Headline, nowMillis: Long, onOpen: (String) -> Unit) {
+private fun HeadlineRow(headline: Headline, nowMillis: Long, onOpen: (Headline) -> Unit) {
   Column(
     Modifier.fillMaxWidth()
       .heightIn(min = 48.dp)
-      .clickable(role = Role.Button, onClickLabel = "Open article") { onOpen(headline.link) }
+      .clickable(role = Role.Button, onClickLabel = "Open story") { onOpen(headline) }
       .padding(horizontal = 16.dp, vertical = 10.dp),
     verticalArrangement = Arrangement.spacedBy(2.dp),
   ) {
