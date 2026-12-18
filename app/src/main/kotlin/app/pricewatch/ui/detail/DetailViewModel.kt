@@ -9,6 +9,9 @@ import app.pricewatch.data.model.ChartRange
 import app.pricewatch.data.model.DataException
 import app.pricewatch.data.model.ErrorKind
 import app.pricewatch.data.model.Quote
+import app.pricewatch.data.news.Headline
+import app.pricewatch.data.news.NewsRepository
+import app.pricewatch.data.news.NewsSource
 import app.pricewatch.data.store.Settings
 import app.pricewatch.data.store.SettingsStore
 import app.pricewatch.data.store.WatchlistStore
@@ -17,6 +20,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -25,6 +30,14 @@ data class ChartUiState(
   val candles: List<Candle> = emptyList(),
   /** The range [candles] cover; null until the first chart has loaded. */
   val range: ChartRange? = null,
+  val loading: Boolean = true,
+  val error: ErrorKind? = null,
+)
+
+data class NewsUiState(
+  /** Which source the headlines come from; [NewsSource.OFF] hides the section. */
+  val source: NewsSource = NewsSource.YAHOO,
+  val headlines: List<Headline> = emptyList(),
   val loading: Boolean = true,
   val error: ErrorKind? = null,
 )
@@ -39,6 +52,7 @@ data class DetailUiState(
   /** Set while the free plan's rate limit holds back a request: when it will be sent. */
   val waitingUntilMillis: Long? = null,
   val autoRefreshSeconds: Int = Settings.DEFAULT_AUTO_REFRESH_SECONDS,
+  val news: NewsUiState = NewsUiState(),
 )
 
 class DetailViewModel(
@@ -46,11 +60,14 @@ class DetailViewModel(
   private val watchlist: WatchlistStore,
   private val repository: MarketRepository,
   settings: SettingsStore,
+  private val newsRepository: NewsRepository,
 ) : ViewModel() {
 
   private val selectedRange = MutableStateFlow(ChartRange.DAY)
   private val chart = MutableStateFlow(ChartUiState())
   private val reloads = MutableStateFlow(0)
+  private val news = MutableStateFlow(NewsUiState(source = settings.settings.value.newsSource))
+  private val newsReloads = MutableStateFlow(0)
 
   private val asset: Asset?
     get() = watchlist.assets.value.firstOrNull { it.id == assetId }
@@ -63,9 +80,9 @@ class DetailViewModel(
         selectedRange,
         chart,
         repository.waitingUntil,
-        settings.settings,
-      ) { (asset, quote, quoteError), range, chart, waitingUntil, settings ->
-        DetailUiState(asset, quote, quoteError, range, chart, waitingUntil, settings.autoRefreshSeconds)
+        combine(settings.settings, news, ::Pair),
+      ) { (asset, quote, quoteError), range, chart, waitingUntil, (settings, news) ->
+        DetailUiState(asset, quote, quoteError, range, chart, waitingUntil, settings.autoRefreshSeconds, news)
       }
       .stateIn(
         viewModelScope,
@@ -77,6 +94,13 @@ class DetailViewModel(
     viewModelScope.launch {
       combine(selectedRange, reloads) { range, _ -> range }.collectLatest { loadChart(it) }
     }
+    viewModelScope.launch {
+      // A new source in Settings, or Try again, loads the headlines anew.
+      combine(settings.settings.map { it.newsSource }.distinctUntilChanged(), newsReloads) { source, reload ->
+          source to (reload > 0)
+        }
+        .collectLatest { (source, retry) -> loadNews(source, force = retry) }
+    }
   }
 
   fun selectRange(range: ChartRange) {
@@ -85,9 +109,28 @@ class DetailViewModel(
 
   fun retryChart() = reloads.update { it + 1 }
 
+  fun retryNews() = newsReloads.update { it + 1 }
+
   fun refreshQuote() {
     val asset = asset ?: return
     viewModelScope.launch { repository.refresh(listOf(asset)) }
+  }
+
+  private suspend fun loadNews(source: NewsSource, force: Boolean) {
+    val asset = asset ?: return
+    if (source == NewsSource.OFF) {
+      news.value = NewsUiState(source = source, loading = false)
+      return
+    }
+    news.update { it.copy(source = source, loading = true, error = null) }
+    try {
+      val answer = newsRepository.headlines(asset, force)
+      news.value =
+        if (answer == null) NewsUiState(source = NewsSource.OFF, loading = false)
+        else NewsUiState(answer.source, answer.headlines, loading = false)
+    } catch (e: DataException) {
+      news.value = NewsUiState(source = source, loading = false, error = e.kind)
+    }
   }
 
   private suspend fun loadChart(range: ChartRange) {

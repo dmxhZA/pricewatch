@@ -52,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.pricewatch.data.model.ErrorKind
 import app.pricewatch.data.source.ApiUsage
+import app.pricewatch.data.news.NewsSource
 import app.pricewatch.data.source.TwelveDataSource
 import app.pricewatch.data.store.Settings
 import app.pricewatch.ui.common.appContainer
@@ -69,6 +70,7 @@ fun SettingsRoute(onBack: () -> Unit) {
     onApiKeyChange = viewModel::setApiKey,
     onCheckKey = viewModel::checkKey,
     onAutoRefreshChange = viewModel::setAutoRefreshSeconds,
+    onNewsSourceChange = viewModel::setNewsSource,
     onGetKey = {
       try {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(TwelveDataSource.SIGN_UP_URL)))
@@ -87,6 +89,7 @@ fun SettingsScreen(
   onApiKeyChange: (String) -> Unit,
   onCheckKey: () -> Unit,
   onAutoRefreshChange: (Int) -> Unit,
+  onNewsSourceChange: (NewsSource) -> Unit,
   onGetKey: () -> Unit,
   onBack: () -> Unit,
 ) {
@@ -130,6 +133,26 @@ fun SettingsScreen(
       }
 
       HorizontalDivider(Modifier.padding(top = 16.dp))
+      SectionTitle("News")
+      Paragraph("Where the headlines on each asset's page come from. Both are free and need no account.")
+      Column(Modifier.selectableGroup()) {
+        NewsSource.entries.forEach { source ->
+          val selected = source == state.settings.newsSource
+          Row(
+            modifier =
+              Modifier.fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .selectable(selected = selected, role = Role.RadioButton, onClick = { onNewsSourceChange(source) })
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            RadioButton(selected = selected, onClick = null)
+            Text(source.label, modifier = Modifier.padding(start = 16.dp))
+          }
+        }
+      }
+
+      HorizontalDivider(Modifier.padding(top = 16.dp))
       SectionTitle("About the data")
       Paragraph(
         "Crypto prices come from Coinbase's public market data and need no setup. Everything else comes from " +
@@ -137,7 +160,7 @@ fun SettingsScreen(
       )
       Paragraph(
         "Your watchlist, settings and API key are stored only on this device. The app talks to those two " +
-          "services and nothing else."
+          "services and, for headlines, to the news source you chose. It sends only the asset's name or symbol."
       )
       Paragraph("Prices can be delayed and are for information only, not for trading decisions.")
     }
@@ -253,6 +276,7 @@ private fun SettingsPreview() {
         Settings(twelveDataApiKey = "0123456789abcdef"),
         KeyCheck.Valid(ApiUsage(minuteUsed = 3, minuteLimit = 8, dayUsed = 120, dayLimit = 800, plan = "basic")),
       ),
+      {},
       {},
       {},
       {},

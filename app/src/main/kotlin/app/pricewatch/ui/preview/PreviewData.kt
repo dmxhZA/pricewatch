@@ -10,6 +10,9 @@ import app.pricewatch.data.model.Provider
 import app.pricewatch.data.model.Quote
 import app.pricewatch.ui.detail.ChartUiState
 import app.pricewatch.ui.detail.DetailUiState
+import app.pricewatch.ui.detail.NewsUiState
+import app.pricewatch.data.news.Headline
+import app.pricewatch.data.news.NewsSource
 import app.pricewatch.ui.search.SearchUiState
 import app.pricewatch.ui.search.SectionState
 import app.pricewatch.ui.watchlist.WatchlistRow
@@ -90,12 +93,28 @@ internal object PreviewData {
       Candle(NOW - (count - 1 - i) * stepMillis, open = close, high = close, low = close, close = close)
     }
 
+  /** Ages are shown against the real clock, so these are dated relative to it. */
+  private fun ago(minutes: Long) = System.currentTimeMillis() - minutes * 60_000L
+
+  val appleNews =
+    NewsUiState(
+      source = NewsSource.YAHOO,
+      loading = false,
+      headlines =
+        listOf(
+          Headline("Apple expands chip partnership to build modems in Virginia", "https://example.com/1", "Reuters", ago(25)),
+          Headline("What analysts expect from Apple's next quarter", "https://example.com/2", "fool.com", ago(3 * 60)),
+          Headline("Tech stocks rebound as memory makers rally", "https://example.com/3", "investors.com", ago(26 * 60)),
+        ),
+    )
+
   val detail =
     DetailUiState(
       asset = apple,
       quote = appleQuote,
       selectedRange = ChartRange.DAY,
       chart = ChartUiState(candles(78, 352.0, 5 * 60_000L), ChartRange.DAY, loading = false),
+      news = appleNews,
     )
 
   val detailCrypto =

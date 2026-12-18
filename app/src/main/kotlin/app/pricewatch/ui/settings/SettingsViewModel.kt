@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.pricewatch.data.model.DataException
 import app.pricewatch.data.model.ErrorKind
+import app.pricewatch.data.news.NewsSource
 import app.pricewatch.data.source.ApiUsage
 import app.pricewatch.data.source.TwelveDataSource
 import app.pricewatch.data.store.Settings
@@ -46,6 +47,8 @@ class SettingsViewModel(private val store: SettingsStore, private val twelveData
   }
 
   fun setAutoRefreshSeconds(seconds: Int) = store.setAutoRefreshSeconds(seconds)
+
+  fun setNewsSource(source: NewsSource) = store.setNewsSource(source)
 
   fun checkKey() {
     checkJob?.cancel()

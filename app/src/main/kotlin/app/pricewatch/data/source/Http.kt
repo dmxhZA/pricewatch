@@ -18,17 +18,26 @@ data class HttpResponse(val code: Int, val body: String)
 
 /** The only thing the data sources need from the network; tests swap in canned responses. */
 fun interface Http {
-  /** GET [url] with [query] parameters. Throws [DataException] of kind NETWORK when unreachable. */
-  suspend fun get(url: String, query: List<Pair<String, String>>): HttpResponse
+  /**
+   * GET [url] with [query] parameters, asking for [accept] content. Throws [DataException] of kind
+   * NETWORK when unreachable.
+   */
+  suspend fun get(url: String, query: List<Pair<String, String>>, accept: String): HttpResponse
+
+  suspend fun get(url: String, query: List<Pair<String, String>>): HttpResponse = get(url, query, JSON)
+
+  companion object {
+    const val JSON = "application/json"
+  }
 }
 
 class OkHttpHttp(private val client: OkHttpClient = defaultClient()) : Http {
 
-  override suspend fun get(url: String, query: List<Pair<String, String>>): HttpResponse {
+  override suspend fun get(url: String, query: List<Pair<String, String>>, accept: String): HttpResponse {
     val httpUrl =
       url.toHttpUrl().newBuilder().apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
     val request =
-      Request.Builder().url(httpUrl).header("User-Agent", USER_AGENT).header("Accept", "application/json").build()
+      Request.Builder().url(httpUrl).header("User-Agent", USER_AGENT).header("Accept", accept).build()
     val call = client.newCall(request)
     return suspendCancellableCoroutine { continuation ->
       continuation.invokeOnCancellation { call.cancel() }

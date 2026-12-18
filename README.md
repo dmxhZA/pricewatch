@@ -2,7 +2,7 @@
 
 A small Android app for checking the prices of a personal list of stocks, ETFs, currency pairs and
 crypto once or a few times a day. It has a watchlist, a search screen for adding assets, a detail
-screen with a price chart (1D, 1W, 1M, 3M, 1Y, 5Y) and a settings screen. There is no server and
+screen with a price chart (1D, 1W, 1M, 3M, 1Y, 5Y) and the asset's latest news headlines, and a settings screen. There is no server and
 no account. Everything stays in the app's private storage on the phone: the watchlist, last known
 prices and recent charts in a SQLite database, the Twelve Data API key in the same database encrypted
 with a key held by the Android Keystore, and device preferences in `settings.json`.
@@ -24,6 +24,20 @@ request. The app stays inside the per-minute limit by itself: a watchlist with m
 stocks is priced in batches a minute apart, and the screen says so while it waits. Get a key at
 <https://twelvedata.com/pricing> (email address only), then paste it under Settings and press
 "Check key".
+
+## Where news comes from
+
+The detail screen lists recent headlines about the asset from one free source, chosen under
+Settings → News. Neither needs an account or a key.
+
+| Source | What it asks for |
+| --- | --- |
+| Yahoo Finance RSS (default) | The ticker, as Yahoo writes it: `AAPL`, `EURUSD=X`, `BTC-USD` |
+| Google News RSS | A search for the asset's name and symbol |
+| Don't show news | Nothing |
+
+Only the asset's symbol or name is sent. Headlines are kept in memory for 30 minutes, then fetched
+again. Both are unofficial feeds: if one stops working, switch to the other in Settings.
 
 ## Install
 
@@ -56,6 +70,7 @@ The tests replace only the network, with responses recorded from the two real se
 
     app/src/main/kotlin/app/pricewatch/
       data/source/   Twelve Data and Coinbase clients, request rate limiter
+      data/news/     news headlines: Yahoo Finance and Google News RSS feeds, parser, cache
       data/db/       Room (SQLite) database: watchlist, quotes, charts, encrypted secrets
       data/secret/   API key encryption with the Android Keystore (AES-256-GCM)
       data/store/    in-memory stores over the database, settings.json, import of 1.1's JSON files

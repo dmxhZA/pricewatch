@@ -12,6 +12,7 @@ import app.pricewatch.data.model.AssetGroup
 import app.pricewatch.data.model.AssetType
 import app.pricewatch.data.model.ChangeBasis
 import app.pricewatch.data.model.Quote
+import app.pricewatch.data.news.NewsSource
 import app.pricewatch.data.secret.SecretStore
 import app.pricewatch.testing.Assets
 import app.pricewatch.testing.FakeCipher
@@ -540,5 +541,17 @@ class StoresTest {
     runImport() // the next start
     assertEquals("", settings().settings.value.twelveDataApiKey)
     assertFalse(File(folder.root, "settings.json").readText().contains("legacy-key"))
+  }
+
+  @Test
+  fun `the news source survives a restart, and older files default to yahoo`() = runTest {
+    file("settings.json", """{"autoRefreshSeconds":60}""")
+    assertEquals(NewsSource.YAHOO, settings().settings.value.newsSource)
+
+    settings().setNewsSource(NewsSource.GOOGLE)
+    runCurrent()
+
+    assertEquals(NewsSource.GOOGLE, settings().settings.value.newsSource)
+    assertEquals(60, settings().settings.value.autoRefreshSeconds)
   }
 }

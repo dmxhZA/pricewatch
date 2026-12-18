@@ -1,6 +1,7 @@
 package app.pricewatch.data.store
 
 import app.pricewatch.data.db.DbWriter
+import app.pricewatch.data.news.NewsSource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,6 +15,8 @@ data class Settings(
   val twelveDataApiKey: String = "",
   /** Seconds between automatic refreshes while the watchlist is on screen; 0 turns them off. */
   val autoRefreshSeconds: Int = DEFAULT_AUTO_REFRESH_SECONDS,
+  /** Where headlines on the detail screen come from. */
+  val newsSource: NewsSource = NewsSource.YAHOO,
 ) {
   companion object {
     const val DEFAULT_AUTO_REFRESH_SECONDS = 300
@@ -27,6 +30,7 @@ data class Settings(
 @Serializable
 data class DevicePreferences(
   val autoRefreshSeconds: Int = Settings.DEFAULT_AUTO_REFRESH_SECONDS,
+  val newsSource: NewsSource = NewsSource.YAHOO,
   /**
    * The API key as version 1.1 stored it, in the clear. It is only here until it is settled (see
    * [ApiKeyStore]) and removed from the file; until then, other changes to the file must keep it.
@@ -48,7 +52,11 @@ class SettingsStore(
 ) {
   private val _settings =
     MutableStateFlow(
-      Settings(twelveDataApiKey = initialApiKey(), autoRefreshSeconds = preferences.value.value.autoRefreshSeconds)
+      Settings(
+        twelveDataApiKey = initialApiKey(),
+        autoRefreshSeconds = preferences.value.value.autoRefreshSeconds,
+        newsSource = preferences.value.value.newsSource,
+      )
     )
 
   val settings: StateFlow<Settings> = _settings.asStateFlow()
@@ -77,5 +85,10 @@ class SettingsStore(
   fun setAutoRefreshSeconds(seconds: Int) {
     _settings.update { it.copy(autoRefreshSeconds = seconds) }
     preferences.update { it.copy(autoRefreshSeconds = seconds) }
+  }
+
+  fun setNewsSource(source: NewsSource) {
+    _settings.update { it.copy(newsSource = source) }
+    preferences.update { it.copy(newsSource = source) }
   }
 }
