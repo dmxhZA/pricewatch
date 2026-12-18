@@ -5,6 +5,9 @@ import android.content.Context
 import app.pricewatch.data.MarketRepository
 import app.pricewatch.data.db.DbWriter
 import app.pricewatch.data.db.PriceDatabase
+import app.pricewatch.data.news.GoogleNews
+import app.pricewatch.data.news.NewsRepository
+import app.pricewatch.data.news.YahooNews
 import app.pricewatch.data.secret.KeystoreSecretCipher
 import app.pricewatch.data.secret.SecretCipher
 import app.pricewatch.data.secret.SecretStore
@@ -29,7 +32,7 @@ import kotlinx.coroutines.SupervisorJob
  * The app's few long-lived objects, wired by hand. Everything lives under [storageDir] (the app's
  * private storage): the watchlist, quotes, charts and the encrypted API key in one SQLite database,
  * and device preferences in `settings.json`. Nothing is sent anywhere except the price requests to
- * the two data providers.
+ * the two data providers and, for headlines, requests to the one news feed chosen in Settings.
  */
 class AppContainer(
   context: Context,
@@ -77,6 +80,13 @@ class AppContainer(
       charts = database.charts(),
       writer = writer,
       ioDispatcher = ioDispatcher,
+      clock = clock,
+    )
+
+  val news =
+    NewsRepository(
+      feeds = listOf(YahooNews(http), GoogleNews(http)),
+      source = { settingsStore.settings.value.newsSource },
       clock = clock,
     )
 

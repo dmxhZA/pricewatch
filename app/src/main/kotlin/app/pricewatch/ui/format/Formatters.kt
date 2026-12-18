@@ -61,6 +61,18 @@ object Formatters {
     else DateTimeFormatter.ofPattern("MMM d", locale).format(time) + ", " + clock
   }
 
+  /** How long ago [millis] was, briefly: "just now", "12 min ago", "3 h ago", "2 d ago", then the date. */
+  fun age(millis: Long, nowMillis: Long = System.currentTimeMillis(), locale: Locale = Locale.getDefault()): String {
+    val minutes = (nowMillis - millis) / 60_000L
+    return when {
+      minutes < 1 -> "just now"
+      minutes < 60 -> "$minutes min ago"
+      minutes < 24 * 60 -> "${minutes / 60} h ago"
+      minutes < 7 * 24 * 60 -> "${minutes / (24 * 60)} d ago"
+      else -> DateTimeFormatter.ofPattern("MMM d", locale).format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))
+    }
+  }
+
   /** Label under the chart's time axis; coarser for longer ranges. */
   fun axisTime(millis: Long, range: ChartRange, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
     val time = Instant.ofEpochMilli(millis).atZone(barZone(range, zone))

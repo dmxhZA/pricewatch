@@ -1,5 +1,8 @@
 package app.pricewatch.ui.detail
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -65,7 +69,7 @@ import kotlinx.coroutines.delay
 fun DetailRoute(assetId: String, onBack: () -> Unit) {
   val container = appContainer()
   val viewModel = viewModel {
-    DetailViewModel(assetId, container.watchlistStore, container.repository, container.settingsStore)
+    DetailViewModel(assetId, container.watchlistStore, container.repository, container.settingsStore, container.news)
   }
   val state by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -82,7 +86,21 @@ fun DetailRoute(assetId: String, onBack: () -> Unit) {
     }
   }
 
-  DetailScreen(state = state, onSelectRange = viewModel::selectRange, onRetryChart = viewModel::retryChart, onBack = onBack)
+  val context = LocalContext.current
+  DetailScreen(
+    state = state,
+    onSelectRange = viewModel::selectRange,
+    onRetryChart = viewModel::retryChart,
+    onBack = onBack,
+    onRetryNews = viewModel::retryNews,
+    onOpenLink = { link ->
+      try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+      } catch (_: ActivityNotFoundException) {
+        // No browser installed; nothing else can show the article.
+      }
+    },
+  )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -92,6 +110,8 @@ fun DetailScreen(
   onSelectRange: (ChartRange) -> Unit,
   onRetryChart: () -> Unit,
   onBack: () -> Unit,
+  onRetryNews: () -> Unit = {},
+  onOpenLink: (String) -> Unit = {},
 ) {
   val asset = state.asset
   Scaffold(
@@ -118,6 +138,7 @@ fun DetailScreen(
       ChartSection(asset, state, onSelectRange, onRetryChart)
       Spacer(Modifier.height(24.dp))
       state.quote?.let { Statistics(asset, it) }
+      NewsSection(asset.symbol, state.news, onRetryNews, onOpenLink)
       Text(
         "Prices from ${asset.provider.label}. They can be delayed and are for information only.",
         style = MaterialTheme.typography.bodySmall,

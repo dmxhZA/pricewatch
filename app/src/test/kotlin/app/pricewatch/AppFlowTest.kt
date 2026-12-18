@@ -21,6 +21,9 @@ import androidx.compose.ui.test.swipeRight
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.pricewatch.data.model.AssetGroup
 import app.pricewatch.data.source.HttpResponse
+import android.content.Intent
+import app.pricewatch.data.news.GoogleNews
+import app.pricewatch.data.news.YahooNews
 import app.pricewatch.testing.FakeCipher
 import app.pricewatch.testing.FakeHttp
 import app.pricewatch.testing.Request
@@ -34,6 +37,7 @@ import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 
@@ -61,6 +65,8 @@ private fun recordedBackend(request: Request): HttpResponse =
         request.path.endsWith("/candles") -> ok(fixture("cb_candles.json"))
         else -> HttpResponse(404, fixture("cb_bad.json"))
       }
+    request.url == YahooNews.URL -> ok(fixture("yahoo_news_aapl.xml"))
+    request.url == GoogleNews.URL -> ok(fixture("google_news_apple.xml"))
     request.query["apikey"] != "valid-key" -> HttpResponse(401, fixture("td_badkey.json"))
     request.path == "symbol_search" -> ok(fixture("td_search_aapl.json"))
     request.path == "quote" -> ok(fixture("td_quote_aapl.json"))
@@ -188,6 +194,44 @@ class AppFlowTest {
 
     pressBack()
     compose.onNodeWithText("Watchlist").assertIsDisplayed()
+  }
+
+  @Test
+  fun `detail shows headlines from the source chosen in settings`() {
+    addEtherFromSearch()
+    waitForText("68,161.53")
+
+    compose.onNodeWithText("ETH-USD").performClick()
+    val yahooHeadline = "CNBC’s Scott Wapner Says the Nasdaq Just Did Something It Hasn’t Done Since 2008"
+    waitForText(yahooHeadline)
+    compose.onNodeWithText("Headlines from Yahoo Finance. Change the source in Settings.").performScrollTo().assertIsDisplayed()
+    assertEquals("ETH-USD", app.http.requests.single { it.url == YahooNews.URL }.query["s"])
+
+    compose.onNodeWithText(yahooHeadline).performScrollTo().performClick()
+    val opened = Shadows.shadowOf(app).nextStartedActivity
+    assertEquals(Intent.ACTION_VIEW, opened.action)
+    assertTrue(opened.dataString!!.startsWith("https://247wallst.com/"))
+
+    // Only ten are listed until asked for more.
+    assertTrue(exists("Show more"))
+    compose.onNodeWithText("Show more").performScrollTo().performClick()
+    compose.onNodeWithText("Show more").assertDoesNotExist()
+
+    pressBack()
+    compose.onNodeWithContentDescription("Settings").performClick()
+    compose.onNodeWithText("Google News").performScrollTo().performClick()
+    pressBack()
+    compose.onNodeWithText("ETH-USD").performClick()
+    waitForText("Apple Stock Is Up 20% in 2026. Why MoffettNathanson Is Worried About 2027")
+    assertTrue(app.http.requests.any { it.url == GoogleNews.URL })
+
+    pressBack()
+    compose.onNodeWithContentDescription("Settings").performClick()
+    compose.onNodeWithText("Don't show news").performScrollTo().performClick()
+    pressBack()
+    compose.onNodeWithText("ETH-USD").performClick()
+    waitForText("Price 24 hours ago")
+    compose.onNodeWithText("News").assertDoesNotExist()
   }
 
   @Test

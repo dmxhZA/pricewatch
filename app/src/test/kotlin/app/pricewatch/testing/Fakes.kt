@@ -21,7 +21,7 @@ class FakeHttp(private val respond: (Request) -> HttpResponse) : Http {
   /** When set, every request fails as if the device were offline. */
   var offline = false
 
-  override suspend fun get(url: String, query: List<Pair<String, String>>): HttpResponse {
+  override suspend fun get(url: String, query: List<Pair<String, String>>, accept: String): HttpResponse {
     val request = Request(url, query.toMap())
     requests += request
     if (offline) throw DataException(ErrorKind.NETWORK, "offline")
