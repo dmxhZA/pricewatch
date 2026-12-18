@@ -17,6 +17,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -26,12 +27,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import app.pricewatch.data.model.ErrorKind
 import app.pricewatch.data.news.Headline
 import app.pricewatch.data.news.NewsSource
 import app.pricewatch.ui.format.Formatters
 import app.pricewatch.ui.preview.PreviewData
 import app.pricewatch.ui.theme.PriceWatchTheme
+import kotlinx.coroutines.delay
 
 /** Headlines about the asset from the source chosen in Settings; nothing when news is off. */
 @Composable
@@ -40,9 +45,9 @@ internal fun NewsSection(
   news: NewsUiState,
   onRetry: () -> Unit,
   onOpen: (String) -> Unit,
-  nowMillis: Long = System.currentTimeMillis(),
 ) {
   if (news.source == NewsSource.OFF) return
+  val nowMillis = currentTime()
   var showAll by rememberSaveable(symbol) { mutableStateOf(false) }
   Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
     Text(
@@ -79,6 +84,22 @@ internal fun NewsSection(
     }
     Note("Headlines from ${news.source.label}. Change the source in Settings.")
   }
+}
+
+/** The time, updated once a minute while the screen is visible, so headline ages keep moving. */
+@Composable
+private fun currentTime(): Long {
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val now by
+    produceState(System.currentTimeMillis(), lifecycleOwner) {
+      lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+        while (true) {
+          value = System.currentTimeMillis()
+          delay(60_000)
+        }
+      }
+    }
+  return now
 }
 
 @Composable

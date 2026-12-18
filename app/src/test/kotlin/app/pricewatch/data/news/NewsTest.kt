@@ -87,6 +87,20 @@ class NewsTest {
   }
 
   @Test
+  fun `a malformed article link does not break the feed`() = runTest {
+    val feed =
+      """<rss version="2.0"><channel><title>t</title>
+        <item><title>Spaced link</title><link>https://example.com/a b</link></item>
+        <item><title>Good link</title><link>https://www.example.com/a%20b</link></item>
+      </channel></rss>"""
+
+    val headlines = YahooNews(FakeHttp { ok(feed) }).headlines(Assets.apple)
+
+    assertEquals(listOf("Spaced link", "Good link"), headlines.map { it.title })
+    assertEquals(listOf(null, "example.com"), headlines.map { it.publisher })
+  }
+
+  @Test
   fun `the repository asks only the chosen source and reuses its answer for a while`() = runTest {
     var now = 0L
     var source = NewsSource.YAHOO

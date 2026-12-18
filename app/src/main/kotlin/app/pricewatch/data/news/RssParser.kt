@@ -6,6 +6,7 @@ import app.pricewatch.data.model.ErrorKind
 import java.io.IOException
 import java.io.StringReader
 import java.net.URI
+import java.net.URISyntaxException
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
@@ -69,10 +70,11 @@ internal object RssParser {
       null
     }
 
+  /** The link's site, or null when the link is not a well-formed address (a space in it, say). */
   private fun host(link: String): String? =
     try {
       URI(link).host?.removePrefix("www.")
-    } catch (_: IllegalArgumentException) {
+    } catch (_: URISyntaxException) {
       null
     }
 
