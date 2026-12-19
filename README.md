@@ -10,7 +10,8 @@ with a key held by the Android Keystore, and device preferences in `settings.jso
 The watchlist is split into sections: Crypto, Stocks, Indices & ETFs, and Other (forex,
 commodities; shown only when used). When you add an asset you pick its section; the one that fits
 the provider's instrument type ("Common Stock", "ETF", ...) is marked as suggested. Edit mode moves
-an entry to another section.
+an entry to another section, and moves whole sections up or down, for example ETFs to the top and
+crypto to the bottom. The section order is kept in `settings.json`.
 
 ## Where prices come from
 

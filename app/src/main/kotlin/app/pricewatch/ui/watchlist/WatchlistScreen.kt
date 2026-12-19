@@ -120,6 +120,7 @@ fun WatchlistRoute(onAdd: () -> Unit, onOpen: (Asset) -> Unit, onSettings: () ->
     onOpen = onOpen,
     onSettings = onSettings,
     onMove = viewModel::move,
+    onMoveSection = viewModel::moveSection,
     onEdit = viewModel::edit,
     onRemove = { asset ->
       val index = viewModel.remove(asset)
@@ -147,6 +148,7 @@ fun WatchlistScreen(
   onOpen: (Asset) -> Unit,
   onSettings: () -> Unit,
   onMove: (Asset, Int) -> Unit,
+  onMoveSection: (AssetGroup, Int) -> Unit,
   onEdit: (Asset, String, AssetGroup) -> Unit,
   onRemove: (Asset) -> Unit,
   snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
@@ -218,8 +220,16 @@ fun WatchlistScreen(
             state.waitingUntilMillis?.let { until ->
               item(key = "notice-wait") { RateLimitNotice(until) }
             }
-            state.sections.forEach { section ->
-              item(key = "section-${section.group.name}", contentType = "section") { SectionHeader(section.group) }
+            state.sections.forEachIndexed { sectionIndex, section ->
+              item(key = "section-${section.group.name}", contentType = "section") {
+                SectionHeader(
+                  group = section.group,
+                  editing = editing,
+                  canMoveUp = sectionIndex > 0,
+                  canMoveDown = sectionIndex < state.sections.lastIndex,
+                  onMove = { offset -> onMoveSection(section.group, offset) },
+                )
+              }
               itemsIndexed(section.rows, key = { _, row -> row.asset.id }, contentType = { _, _ -> "row" }) { index, row ->
                 if (editing) {
                   EditRow(
@@ -259,13 +269,33 @@ fun WatchlistScreen(
 }
 
 @Composable
-private fun SectionHeader(group: AssetGroup) {
-  Text(
-    group.label,
-    style = MaterialTheme.typography.titleSmall,
-    color = MaterialTheme.colorScheme.primary,
-    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp).semantics { heading() },
-  )
+private fun SectionHeader(
+  group: AssetGroup,
+  editing: Boolean,
+  canMoveUp: Boolean,
+  canMoveDown: Boolean,
+  onMove: (Int) -> Unit,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = if (editing) 8.dp else 20.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      group.label,
+      style = MaterialTheme.typography.titleSmall,
+      color = MaterialTheme.colorScheme.primary,
+      modifier = Modifier.weight(1f).padding(bottom = 4.dp).semantics { heading() },
+    )
+    // In edit mode a whole section moves past its neighbours, entries and all.
+    if (editing && (canMoveUp || canMoveDown)) {
+      IconButton(onClick = { onMove(-1) }, enabled = canMoveUp) {
+        Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Move ${group.label} section up")
+      }
+      IconButton(onClick = { onMove(1) }, enabled = canMoveDown) {
+        Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Move ${group.label} section down")
+      }
+    }
+  }
 }
 
 @Composable
@@ -477,7 +507,7 @@ private fun RateLimitNotice(waitingUntilMillis: Long) {
 @Composable
 private fun WatchlistPreview() {
   PriceWatchTheme {
-    WatchlistScreen(PreviewData.watchlist, {}, {}, {}, {}, { _, _ -> }, { _, _, _ -> }, {})
+    WatchlistScreen(PreviewData.watchlist, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, { _, _, _ -> }, {})
   }
 }
 
@@ -498,6 +528,7 @@ private fun WatchlistDarkPreview() {
       {},
       {},
       { _, _ -> },
+      { _, _ -> },
       { _, _, _ -> },
       {},
     )
@@ -508,14 +539,14 @@ private fun WatchlistDarkPreview() {
 @Composable
 private fun WatchlistEditingPreview() {
   PriceWatchTheme {
-    WatchlistScreen(PreviewData.watchlist, {}, {}, {}, {}, { _, _ -> }, { _, _, _ -> }, {}, initiallyEditing = true)
+    WatchlistScreen(PreviewData.watchlist, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, { _, _, _ -> }, {}, initiallyEditing = true)
   }
 }
 
 @Preview(showBackground = true)
 @Composable
 private fun WatchlistEmptyPreview() {
-  PriceWatchTheme { WatchlistScreen(WatchlistUiState(), {}, {}, {}, {}, { _, _ -> }, { _, _, _ -> }, {}) }
+  PriceWatchTheme { WatchlistScreen(WatchlistUiState(), {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, { _, _, _ -> }, {}) }
 }
 
 @Preview(showBackground = true)

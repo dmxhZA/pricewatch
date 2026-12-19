@@ -267,6 +267,34 @@ class AppFlowTest {
   }
 
   @Test
+  fun `edit mode moves whole sections`() {
+    addEtherFromSearch()
+    // Bitcoin goes to Other, so the list has two sections.
+    compose.onNodeWithContentDescription("Add asset").performClick()
+    waitForText("BTC-USD")
+    compose.onNodeWithContentDescription("Add BTC-USD to watchlist").performClick()
+    chooseSection("Other")
+    waitForDescription("Remove BTC-USD from watchlist")
+    pressBack()
+    waitForText("BTC-USD")
+    fun top(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot.top
+    assertTrue("Crypto comes first", top("Crypto") < top("Other"))
+
+    compose.onNodeWithContentDescription("Edit watchlist").performClick()
+    compose.onNodeWithContentDescription("Move Crypto section up").assertIsNotEnabled()
+    compose.onNodeWithContentDescription("Move Other section up").performClick()
+    compose.waitForIdle()
+
+    assertTrue("Other is now on top", top("Other") < top("Crypto"))
+    compose.onNodeWithContentDescription("Move Other section up").assertIsNotEnabled()
+    assertEquals(AssetGroup.OTHER, app.container.settingsStore.settings.value.sectionOrder.first())
+    // Leaving edit mode keeps the order, and the arrows go away.
+    compose.onNodeWithContentDescription("Done editing").performClick()
+    assertTrue(top("Other") < top("Crypto"))
+    compose.onNodeWithContentDescription("Move Other section down").assertDoesNotExist()
+  }
+
+  @Test
   fun `back leaves edit mode before it leaves the app`() {
     addEtherFromSearch()
     compose.onNodeWithContentDescription("Edit watchlist").performClick()

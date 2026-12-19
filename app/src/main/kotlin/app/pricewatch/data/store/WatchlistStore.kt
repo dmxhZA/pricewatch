@@ -13,9 +13,9 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * The user's ordered list of assets, kept in memory and in the database's `assets` table.
  *
- * The list is kept in display order: entries of the same [AssetGroup] next to each other, groups in
- * the order they are shown, and the user's own order within each group. Prices are refreshed in
- * list order, so this also makes them arrive top to bottom.
+ * The list keeps entries of the same [AssetGroup] next to each other, in the user's own order
+ * within each group. The order the groups are shown in is a setting
+ * ([app.pricewatch.data.store.Settings.sectionOrder]), applied by the watchlist screen.
  */
 class WatchlistStore(private val dao: AssetDao, private val writer: DbWriter) {
 
