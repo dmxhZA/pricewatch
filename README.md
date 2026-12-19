@@ -37,6 +37,10 @@ Settings → News. Neither needs an account or a key.
 | Google News RSS | A search for the asset's name and symbol |
 | Don't show news | Nothing |
 
+With Yahoo Finance, tapping a headline opens an overview page with the story's summary
+from the feed and a button for the full article. Google News gives no summary, so its headlines
+open the article in the browser directly.
+
 Only the asset's symbol or name is sent. Headlines are kept in memory for 30 minutes, then fetched
 again. Both are unofficial feeds: if one stops working, switch to the other in Settings.
 

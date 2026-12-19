@@ -1,5 +1,9 @@
 package app.pricewatch.ui.common
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -73,6 +77,15 @@ fun ErrorKind.shortMessage(): String =
     ErrorKind.PLAN_RESTRICTED -> "Not on the free plan"
     ErrorKind.SERVER -> "Data source error"
   }
+
+/** Opens [link] in the browser; does nothing if the phone has none. */
+fun Context.openInBrowser(link: String) {
+  try {
+    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+  } catch (_: ActivityNotFoundException) {
+    // No browser installed; nothing else can show the page.
+  }
+}
 
 /** For example `NASDAQ · Stock · USD`. */
 fun Asset.details(): String = listOfNotNull(exchange, type.label, currency).joinToString(" · ")

@@ -32,6 +32,7 @@ import app.pricewatch.testing.ok
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -207,10 +208,20 @@ class AppFlowTest {
     compose.onNodeWithText("Headlines from Yahoo Finance. Change the source in Settings.").performScrollTo().assertIsDisplayed()
     assertEquals("ETH-USD", app.http.requests.single { it.url == YahooNews.URL }.query["s"])
 
+    // A Yahoo headline opens its overview, and from there the article.
     compose.onNodeWithText(yahooHeadline).performScrollTo().performClick()
+    waitForText("ETH-USD news")
+    compose.onNodeWithText(yahooHeadline).assertIsDisplayed()
+    compose.onNode(hasText("Three straight days of morning rallies", substring = true)).assertIsDisplayed()
+    compose.onNodeWithText("Summary from Yahoo Finance. The full article from 247wallst.com opens in your browser.")
+      .assertIsDisplayed()
+    assertNull("nothing opens before asked", Shadows.shadowOf(app).nextStartedActivity)
+    compose.onNodeWithText("Read the full article").performClick()
     val opened = Shadows.shadowOf(app).nextStartedActivity
     assertEquals(Intent.ACTION_VIEW, opened.action)
     assertTrue(opened.dataString!!.startsWith("https://247wallst.com/"))
+    pressBack()
+    waitForText("Headlines from Yahoo Finance. Change the source in Settings.")
 
     // Only ten are listed until asked for more.
     assertTrue(exists("Show more"))
@@ -222,8 +233,13 @@ class AppFlowTest {
     compose.onNodeWithText("Google News").performScrollTo().performClick()
     pressBack()
     compose.onNodeWithText("ETH-USD").performClick()
-    waitForText("Apple Stock Is Up 20% in 2026. Why MoffettNathanson Is Worried About 2027")
+    val googleHeadline = "Apple Stock Is Up 20% in 2026. Why MoffettNathanson Is Worried About 2027"
+    waitForText(googleHeadline)
     assertTrue(app.http.requests.any { it.url == GoogleNews.URL })
+    // Google gives no summary, so its headlines go straight to the article.
+    compose.onNodeWithText(googleHeadline).performScrollTo().performClick()
+    assertTrue(Shadows.shadowOf(app).nextStartedActivity.dataString!!.startsWith("https://news.google.com/rss/articles/"))
+    compose.onNodeWithText("ETH-USD news").assertDoesNotExist()
 
     pressBack()
     compose.onNodeWithContentDescription("Settings").performClick()
