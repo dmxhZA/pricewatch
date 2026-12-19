@@ -43,10 +43,14 @@ data class WatchlistUiState(
   /** The list contains assets that cannot be priced until an API key is entered. */
   val needsApiKey: Boolean = false,
   val autoRefreshSeconds: Int = Settings.DEFAULT_AUTO_REFRESH_SECONDS,
+  /** The order sections are shown in, chosen by the user. */
+  val sectionOrder: List<AssetGroup> = AssetGroup.entries,
 ) {
-  /** The rows by section, in display order. Sections with nothing in them are left out. */
+  /** The rows by section, in the user's order. Sections with nothing in them are left out. */
   val sections: List<WatchlistSection> =
-    rows.groupBy { it.asset.group }.toSortedMap().map { (group, rows) -> WatchlistSection(group, rows) }
+    rows.groupBy { it.asset.group }.let { byGroup ->
+      AssetGroup.completeOrder(sectionOrder).mapNotNull { group -> byGroup[group]?.let { WatchlistSection(group, it) } }
+    }
 }
 
 data class WatchlistSection(val group: AssetGroup, val rows: List<WatchlistRow>)
@@ -77,6 +81,7 @@ class WatchlistViewModel(
           needsApiKey =
             settings.twelveDataApiKey.isBlank() && rows.any { it.asset.provider == Provider.TWELVE_DATA },
           autoRefreshSeconds = settings.autoRefreshSeconds,
+          sectionOrder = settings.sectionOrder,
         )
       }
       .stateIn(
@@ -85,6 +90,7 @@ class WatchlistViewModel(
         WatchlistUiState(
           rows = rowsOf(watchlist.assets.value, repository.quotes.value, emptyMap(), emptySet()),
           autoRefreshSeconds = settings.settings.value.autoRefreshSeconds,
+          sectionOrder = settings.settings.value.sectionOrder,
         ),
       )
 
@@ -112,6 +118,10 @@ class WatchlistViewModel(
   }
 
   fun move(asset: Asset, offset: Int) = watchlist.move(asset.id, offset)
+
+  /** Moves a section up (negative [offset]) or down among those on screen. */
+  fun moveSection(group: AssetGroup, offset: Int) =
+    settings.moveSection(group, offset, shown = watchlist.assets.value.map { it.group }.toSet())
 
   /** Applies the edit dialog: the user's name for the entry and the section it belongs in. */
   fun edit(asset: Asset, label: String, group: AssetGroup) {

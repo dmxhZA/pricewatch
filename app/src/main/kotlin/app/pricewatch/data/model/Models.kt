@@ -57,6 +57,15 @@ enum class AssetGroup(val label: String) {
   INDICES("Indices & ETFs"),
   /** Forex, commodities and anything else. Only shown once something is in it. */
   OTHER("Other"),
+  ;
+
+  companion object {
+    /**
+     * [order] made usable as the order of sections: each section once, any missing one (a section
+     * added in a later version, say) at the end.
+     */
+    fun completeOrder(order: List<AssetGroup>): List<AssetGroup> = (order + entries).distinct()
+  }
 }
 
 /** One entry of the watchlist. Everything needed to request and display it is stored locally. */
