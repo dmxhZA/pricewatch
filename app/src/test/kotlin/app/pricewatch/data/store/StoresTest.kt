@@ -554,4 +554,37 @@ class StoresTest {
     assertEquals(NewsSource.GOOGLE, settings().settings.value.newsSource)
     assertEquals(60, settings().settings.value.autoRefreshSeconds)
   }
+
+  @Test
+  fun `sections move past the ones on screen, and hidden ones keep their place`() {
+    val (crypto, stocks, indices, other) = AssetGroup.entries
+    val all = AssetGroup.entries
+
+    assertEquals(listOf(indices, crypto, stocks, other), movedSection(all, indices, -2, all))
+    assertEquals(listOf(stocks, indices, other, crypto), movedSection(all, crypto, 3, all))
+    // At the top already, or past the end: nothing changes.
+    assertEquals(all, movedSection(all, crypto, -1, all))
+    assertEquals(all, movedSection(all, other, 5, all))
+
+    // Stocks is empty and not shown: Indices moves up past it to the top, and Stocks keeps its slot.
+    val shown = setOf(crypto, indices, other)
+    assertEquals(listOf(indices, stocks, crypto, other), movedSection(all, indices, -1, shown))
+  }
+
+  @Test
+  fun `the section order survives a restart and is completed when a section is missing`() = runTest {
+    file("settings.json", """{"sectionOrder":["OTHER","CRYPTO"]}""")
+    assertEquals(
+      listOf(AssetGroup.OTHER, AssetGroup.CRYPTO, AssetGroup.STOCKS, AssetGroup.INDICES),
+      settings().settings.value.sectionOrder,
+    )
+
+    settings().moveSection(AssetGroup.INDICES, -3, AssetGroup.entries)
+    runCurrent()
+
+    assertEquals(
+      listOf(AssetGroup.INDICES, AssetGroup.OTHER, AssetGroup.CRYPTO, AssetGroup.STOCKS),
+      settings().settings.value.sectionOrder,
+    )
+  }
 }

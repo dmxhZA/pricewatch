@@ -1,6 +1,7 @@
 package app.pricewatch.data.store
 
 import app.pricewatch.data.db.DbWriter
+import app.pricewatch.data.model.AssetGroup
 import app.pricewatch.data.news.NewsSource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +18,8 @@ data class Settings(
   val autoRefreshSeconds: Int = DEFAULT_AUTO_REFRESH_SECONDS,
   /** Where headlines on the detail screen come from. */
   val newsSource: NewsSource = NewsSource.YAHOO,
+  /** The order the watchlist's sections are shown in, top to bottom; every section exactly once. */
+  val sectionOrder: List<AssetGroup> = AssetGroup.entries,
 ) {
   companion object {
     const val DEFAULT_AUTO_REFRESH_SECONDS = 300
@@ -31,6 +34,7 @@ data class Settings(
 data class DevicePreferences(
   val autoRefreshSeconds: Int = Settings.DEFAULT_AUTO_REFRESH_SECONDS,
   val newsSource: NewsSource = NewsSource.YAHOO,
+  val sectionOrder: List<AssetGroup> = AssetGroup.entries,
   /**
    * The API key as version 1.1 stored it, in the clear. It is only here until it is settled (see
    * [ApiKeyStore]) and removed from the file; until then, other changes to the file must keep it.
@@ -56,6 +60,7 @@ class SettingsStore(
         twelveDataApiKey = initialApiKey(),
         autoRefreshSeconds = preferences.value.value.autoRefreshSeconds,
         newsSource = preferences.value.value.newsSource,
+        sectionOrder = AssetGroup.completeOrder(preferences.value.value.sectionOrder),
       )
     )
 
@@ -87,8 +92,35 @@ class SettingsStore(
     preferences.update { it.copy(autoRefreshSeconds = seconds) }
   }
 
+  /**
+   * Moves [group] up (negative [offset]) or down among the sections on screen, [shown]; sections
+   * that are empty, and so hidden, keep their places and are skipped over.
+   */
+  fun moveSection(group: AssetGroup, offset: Int, shown: Collection<AssetGroup>) {
+    val order = movedSection(_settings.value.sectionOrder, group, offset, shown)
+    if (order == _settings.value.sectionOrder) return
+    _settings.update { it.copy(sectionOrder = order) }
+    preferences.update { it.copy(sectionOrder = order) }
+  }
+
   fun setNewsSource(source: NewsSource) {
     _settings.update { it.copy(newsSource = source) }
     preferences.update { it.copy(newsSource = source) }
   }
+}
+
+/** [order] with [group] moved [offset] places among [shown]; hidden sections keep their places. */
+internal fun movedSection(
+  order: List<AssetGroup>,
+  group: AssetGroup,
+  offset: Int,
+  shown: Collection<AssetGroup>,
+): List<AssetGroup> {
+  val full = AssetGroup.completeOrder(order)
+  val visible = full.filter { it in shown || it == group }
+  val from = visible.indexOf(group)
+  val to = (from + offset).coerceIn(0, visible.lastIndex)
+  if (from == to) return full
+  val moved = visible.toMutableList().apply { add(to, removeAt(from)) }.iterator()
+  return full.map { if (it in visible) moved.next() else it }
 }
