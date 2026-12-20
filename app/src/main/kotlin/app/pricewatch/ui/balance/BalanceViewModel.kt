@@ -95,7 +95,8 @@ class BalanceViewModel(
           }
         val owned = rows.filter { it.quantity != null }
         val history = BalanceRepository.totals(days)
-        val cutoff = range.days?.let { history.lastOrNull()?.date?.minusDays(it) }
+        // Counted back from today, so "past month" means that even when recent days are missing.
+        val cutoff = range.days?.let { balance.today().minusDays(it) }
         BalanceUiState(
           currency = currency,
           rows = rows,

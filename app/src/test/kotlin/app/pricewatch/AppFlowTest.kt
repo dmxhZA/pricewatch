@@ -337,6 +337,21 @@ class AppFlowTest {
   }
 
   @Test
+  fun `removing an owned asset from search also ends the holding`() {
+    addEtherFromSearch()
+    waitForText("68,161.53")
+    val ether = app.container.watchlistStore.assets.value.single()
+    app.container.balance.setHolding(ether, 1.0)
+
+    compose.onNodeWithContentDescription("Add asset").performClick()
+    waitForDescription("Remove ETH-USD from watchlist")
+    compose.onNodeWithContentDescription("Remove ETH-USD from watchlist").performClick()
+
+    waitFor("the holding to end") { app.container.balance.holdings.value.isEmpty() }
+    assertTrue(app.container.watchlistStore.assets.value.isEmpty())
+  }
+
+  @Test
   fun `back leaves edit mode before it leaves the app`() {
     addEtherFromSearch()
     compose.onNodeWithContentDescription("Edit watchlist").performClick()

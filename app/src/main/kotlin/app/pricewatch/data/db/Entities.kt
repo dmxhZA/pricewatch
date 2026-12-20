@@ -171,7 +171,7 @@ data class HoldingChangeRow(
  * and their currency are always saved together.
  *
  * Null [value]: unknown. With a [close] of 0 there was no price for the day (before the asset's
- * first bar); otherwise there was no exchange rate yet, and the day is tried again.
+ * first bar, or a provider that is late); otherwise there was no exchange rate yet.
  */
 @Entity(tableName = "balance_days", primaryKeys = ["date", "asset_id"])
 data class BalanceDayRow(
@@ -183,11 +183,9 @@ data class BalanceDayRow(
   val currency: String,
   val value: Double?,
   @ColumnInfo(name = "value_currency") val valueCurrency: String,
-) {
-  /** Recorded for good: valued, owned none, or no price to be had. A missing rate is retried. */
-  val complete: Boolean
-    get() = value != null || close == 0.0
-}
+  /** Recorded on the day itself, with the price still moving; done again once the day is over. */
+  val provisional: Boolean = false,
+)
 
 /**
  * An asset the user has owned at some point. Kept apart from the watchlist so that days on which

@@ -58,7 +58,9 @@ decimal amount) to see what it is worth now and how the total has grown.
   **Update now** runs it right away.
 - History is real: each day is recorded with the amounts held that day, so it starts when you
   first enter amounts. Holdings, their dated changes and the daily values live in the database.
-- Each run costs one Twelve Data credit per stock, ETF or currency pair you hold; crypto is free.
+- Each update costs one Twelve Data credit per stock, ETF or currency pair held (the daily-history
+  request); crypto is free. Opening My balance or pressing **Update now** also refreshes the quotes
+  of held assets that are due, at one credit each.
 
 ## Install
 

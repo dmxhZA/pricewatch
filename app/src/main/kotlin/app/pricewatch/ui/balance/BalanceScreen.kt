@@ -204,7 +204,9 @@ private fun UpdateStatus(state: BalanceUiState, onUpdateNow: () -> Unit) {
       modifier = Modifier.weight(1f),
     )
     // Also when nothing can be valued yet: the update is what fetches missing prices and rates.
-    OutlinedButton(onClick = onUpdateNow, enabled = !state.updating && state.hasHoldings) { Text("Update now") }
+    OutlinedButton(onClick = onUpdateNow, enabled = !state.updating && (state.hasHoldings || state.recordedDays > 0)) {
+      Text("Update now")
+    }
   }
   val update = state.lastUpdate
   when {

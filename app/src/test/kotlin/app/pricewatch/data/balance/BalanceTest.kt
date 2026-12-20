@@ -594,4 +594,44 @@ class BalanceTest {
     assertEquals(200.0, f.value("2026-12-03", Assets.bitcoin)!!, 0.0)
     assertEquals(mapOf("2026-12-03" to 210.0, "2026-12-04" to 250.0, "2026-12-05" to 270.0), f.totals())
   }
+
+  @Test
+  fun `a value recorded while the day was still running is finalized, even after other assets move on`() = runTest {
+    val f = Fixture(this, today = "2026-12-03")
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0)) // still moving
+    f.crypto.bars[Assets.ether.symbol] = listOf(bar("2026-12-03", 10.0), bar("2026-12-04", 10.0), bar("2026-12-05", 10.0))
+    f.balance.setHolding(Assets.bitcoin, 1.0)
+    f.balance.setHolding(Assets.ether, 1.0)
+    runCurrent()
+    f.updater.update()
+
+    // Dec 4: bitcoin fails while ether records the day.
+    f.today = day("2026-12-04")
+    f.crypto.failing += Assets.bitcoin.symbol
+    f.updater.update()
+
+    // Dec 5: bitcoin recovers, and Dec 3 closed at 105, not the 100 seen during the day.
+    f.today = day("2026-12-05")
+    f.crypto.failing.clear()
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 105.0), bar("2026-12-04", 110.0), bar("2026-12-05", 120.0))
+    f.updater.update()
+
+    assertEquals(105.0, f.value("2026-12-03", Assets.bitcoin)!!, 0.0)
+  }
+
+  @Test
+  fun `a day without a price is asked for again for a week`() = runTest {
+    val f = Fixture(this, today = "2026-12-01")
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-02", 100.0)) // the provider is behind on Dec 1
+    f.balance.setHolding(Assets.bitcoin, 1.0)
+    runCurrent()
+    f.today = day("2026-12-02")
+    f.updater.update()
+    assertNull(f.value("2026-12-01", Assets.bitcoin))
+
+    f.today = day("2026-12-03")
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-01", 90.0), bar("2026-12-02", 100.0), bar("2026-12-03", 100.0))
+    f.updater.update()
+    assertEquals(90.0, f.value("2026-12-01", Assets.bitcoin)!!, 0.0)
+  }
 }

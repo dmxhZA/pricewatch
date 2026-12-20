@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.util.Log
 import app.pricewatch.data.MarketRepository
+import app.pricewatch.data.balance.AssetRemoval
 import app.pricewatch.data.balance.BalanceRepository
 import app.pricewatch.data.balance.BalanceUpdater
 import app.pricewatch.data.balance.BalanceWorker
@@ -104,6 +105,8 @@ class AppContainer(
   val balance = BalanceRepository(database.holdings(), database.balance(), writer, clock)
 
   val exchangeRates = ExchangeRates(http)
+
+  val assetRemoval = AssetRemoval(watchlistStore, balance)
 
   val balanceUpdater =
     BalanceUpdater(

@@ -70,8 +70,7 @@ class BalanceUpdater(
         val recordedRows = balance.days.value.associateBy { it.date to it.assetId }
         // A day still lacking an exchange rate, or recorded with an amount since changed, counts as
         // missing, so it is done again whatever the other assets' days say.
-        val recorded =
-          recordedRows.filterValues { it.complete && it.quantity == held.on(it.assetId, LocalDate.parse(it.date)) }.keys
+        val recorded = recordedRows.filterValues { done(it, held, today) }.keys
         val lastRecorded = balance.days.value.maxOfOrNull { LocalDate.parse(it.date) }
         // From when each asset counts: its first purchase, or its first recorded day if earlier (a
         // purchase undone the same day leaves only the record).
@@ -130,12 +129,13 @@ class BalanceUpdater(
             owned,
             base,
             ratesByDay.getOrDefault(emptyMap()),
+            today,
           )
         val written = (priced.map { it.first } + zeroOnly).map { it.id }
         // Assets whose prices failed still get their days after a sale set to zero; their other
         // recorded days stay as they are for the retry.
         val zeroDays =
-          valueDays(days, failed.map { it to emptyList() }, held, owned, base, emptyMap()).rows.filter { it.quantity == 0.0 }
+          valueDays(days, failed.map { it to emptyList() }, held, owned, base, emptyMap(), today).rows.filter { it.quantity == 0.0 }
         saving {
           balanceDao.replaceFrom(start.toString(), written, valued.rows + zeroDays)
           balance.reloadDays()
@@ -224,6 +224,25 @@ class BalanceUpdater(
   companion object {
     private const val LOOKBACK_DAYS = 10L
 
+    /** How long a day without any price is asked for again, in case the provider was late. */
+    private const val UNKNOWN_PRICE_RETRY_DAYS = 7L
+
+    /**
+     * Whether a recorded row needs no more work: valued for the amount held that day, and not a
+     * provisional value from a day since ended. A missing rate is retried until it arrives; a
+     * missing price for a week, then the day stays unknown.
+     */
+    internal fun done(row: BalanceDayRow, held: HoldingHistory, today: LocalDate): Boolean {
+      val day = LocalDate.parse(row.date)
+      return when {
+        row.quantity != held.on(row.assetId, day) -> false
+        row.provisional && day.isBefore(today) -> false
+        row.value != null -> true
+        row.close == 0.0 -> day.isBefore(today.minusDays(UNKNOWN_PRICE_RETRY_DAYS))
+        else -> false
+      }
+    }
+
     private fun daysBetween(from: LocalDate, to: LocalDate): List<LocalDate> =
       generateSequence(from) { it.plusDays(1) }.takeWhile { !it.isAfter(to) }.toList()
 
@@ -241,6 +260,8 @@ class BalanceUpdater(
       since: Map<String, LocalDate> = emptyMap(),
       base: String,
       rates: Map<LocalDate, Map<String, Double>>,
+      /** Rows for this day are provisional: its price is still moving. */
+      today: LocalDate? = null,
     ): Valued {
       val rateDays = rates.keys.sorted()
       val missing = mutableSetOf<String>()
@@ -260,14 +281,15 @@ class BalanceUpdater(
           if (close == null) {
             // Before the asset's first price: unknown for good. (A day that had a price before
             // never gets here; see the check for partial answers in update.)
-            rows += BalanceDayRow(day.toString(), asset.id, quantity, 0.0, currency, null, base)
+            rows += BalanceDayRow(day.toString(), asset.id, quantity, 0.0, currency, null, base, provisional = day == today)
             continue
           }
           val perBase =
             if (currency == base) 1.0
             else (rateDays.lastOrNull { !it.isAfter(day) } ?: rateDays.firstOrNull())?.let { rates[it]?.get(currency) }
           if (perBase == null) missing += currency
-          rows += BalanceDayRow(day.toString(), asset.id, quantity, close, currency, perBase?.let { quantity * close / it }, base)
+          rows +=
+            BalanceDayRow(day.toString(), asset.id, quantity, close, currency, perBase?.let { quantity * close / it }, base, provisional = day == today)
         }
       }
       return Valued(rows, missing)

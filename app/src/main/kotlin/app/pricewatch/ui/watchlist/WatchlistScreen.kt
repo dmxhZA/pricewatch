@@ -95,7 +95,7 @@ import kotlinx.coroutines.launch
 fun WatchlistRoute(onAdd: () -> Unit, onOpen: (Asset) -> Unit, onSettings: () -> Unit, onBalance: () -> Unit) {
   val container = appContainer()
   val viewModel = viewModel {
-    WatchlistViewModel(container.watchlistStore, container.repository, container.settingsStore, container.balance)
+    WatchlistViewModel(container.watchlistStore, container.repository, container.settingsStore, container.assetRemoval)
   }
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val snackbarHostState = remember { SnackbarHostState() }
