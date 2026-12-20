@@ -62,6 +62,10 @@ decimal amount) to see what it is worth now and how the total has grown.
   request); crypto is free. Opening My balance or pressing **Update now** also refreshes the quotes
   of held assets that are due, at one credit each.
 
+## Releases
+
+What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
+
 ## Install
 
 Copy `app/build/outputs/apk/release/app-release.apk` to the phone and open it (Android asks once

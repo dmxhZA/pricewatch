@@ -1,0 +1,55 @@
+# Changelog
+
+What changed in each PriceWatch release, newest first. Releases are installed from the APK built
+on this machine; see the release-local-apk skill.
+
+## 1.4 (versionCode 5)
+
+### New: My balance
+Track what your holdings are worth over time. Open it with the new button on the watchlist.
+
+- Enter how much you own of each asset. Decimals work with a point or a comma (0.25 BTC, 12 AAPL).
+- See each holding's value, today's total, and a chart of the total over the past month, 3 months,
+  year, or since you started.
+- The history is real: each day is recorded with the amounts you held that day, so buying or
+  selling shows up from that day on. Selling everything takes the balance to zero.
+- One total in the currency you choose under **Settings → My balance** (USD by default). Holdings
+  in other currencies are converted with the European Central Bank's daily rates, free and without
+  a key. Changing the currency converts the recorded history too.
+- The history is recorded in the background while the phone is online: once a day, or every 12 or
+  6 hours. Days missed while offline are filled in later. **Update now** records it right away.
+- A setting limits how many price requests an update makes at the same time (1–10, default 5),
+  to go easy on the free data sources.
+- Removing an asset from the watchlist, from either screen, means you hold none of it from that
+  day. Its earlier history stays, and Undo brings the amount back.
+- Each update costs one Twelve Data credit per stock, ETF or currency pair you hold. Crypto is
+  free.
+
+### News overview page
+With Yahoo Finance chosen as the news source, tapping a headline opens a page with its summary
+and a **Read the full article** button. Google News headlines still open the article directly,
+since Google gives no summary.
+
+### Reorder watchlist sections
+In edit mode, each section heading has up and down arrows. Move Indices & ETFs to the top and
+Crypto to the bottom, or any other order. The order is kept.
+
+### Upgrading
+Install over 1.3: your watchlist, API key and settings stay. The database is upgraded
+automatically, and only new tables are added.
+
+## 1.3 (versionCode 4), 2026-12-18
+- **News headlines** on each asset's page, from Yahoo Finance (default) or Google News, chosen in
+  Settings, or turned off. Both are free and need no account.
+
+## 1.2 (versionCode 3), 2026-12-17
+- The watchlist, prices and charts are stored in a SQLite database; charts are kept between
+  starts.
+- The Twelve Data API key is stored encrypted with a key held by the Android Keystore, instead of
+  in plain text.
+- Upgrading from 1.1 moves everything over automatically. You can't go back to 1.1 without
+  uninstalling.
+
+## 1.1 (versionCode 2), 2026-11-20
+- The watchlist is grouped into Crypto, Stocks, Indices & ETFs, and Other.
+- Builds are signed with a new personal key. An install of 1.0 has to be removed once first.
