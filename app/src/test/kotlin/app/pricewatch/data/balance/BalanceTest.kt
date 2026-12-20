@@ -568,4 +568,30 @@ class BalanceTest {
     assertEquals("EUR", f.historyCurrency)
     assertEquals(mapOf("2026-12-03" to 50.0), f.totals())
   }
+
+  @Test
+  fun `a day with an outdated amount is redone even after another asset records later days`() = runTest {
+    val f = Fixture(this, today = "2026-12-03")
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0))
+    f.crypto.bars[Assets.ether.symbol] = listOf(bar("2026-12-03", 10.0), bar("2026-12-04", 10.0), bar("2026-12-05", 10.0))
+    f.balance.setHolding(Assets.bitcoin, 1.0)
+    f.balance.setHolding(Assets.ether, 1.0)
+    runCurrent()
+    f.updater.update()
+
+    // Bitcoin bought up to 2 on Dec 3; its next answer starts on Dec 4, while ether records Dec 4.
+    f.balance.setHolding(Assets.bitcoin, 2.0)
+    runCurrent()
+    f.today = day("2026-12-04")
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-04", 120.0))
+    f.updater.update()
+
+    // A full answer on Dec 5: Dec 3 is corrected although ether's days are complete past it.
+    f.today = day("2026-12-05")
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0), bar("2026-12-04", 120.0), bar("2026-12-05", 130.0))
+    f.updater.update()
+
+    assertEquals(200.0, f.value("2026-12-03", Assets.bitcoin)!!, 0.0)
+    assertEquals(mapOf("2026-12-03" to 210.0, "2026-12-04" to 250.0, "2026-12-05" to 270.0), f.totals())
+  }
 }

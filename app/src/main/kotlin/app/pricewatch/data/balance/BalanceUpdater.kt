@@ -68,8 +68,10 @@ class BalanceUpdater(
         val held = HoldingHistory(balance.changes.value)
         val assets = balance.heldAssets.value
         val recordedRows = balance.days.value.associateBy { it.date to it.assetId }
-        // A day still lacking an exchange rate counts as missing, so it is tried again.
-        val recorded = recordedRows.filterValues { it.complete }.keys
+        // A day still lacking an exchange rate, or recorded with an amount since changed, counts as
+        // missing, so it is done again whatever the other assets' days say.
+        val recorded =
+          recordedRows.filterValues { it.complete && it.quantity == held.on(it.assetId, LocalDate.parse(it.date)) }.keys
         val lastRecorded = balance.days.value.maxOfOrNull { LocalDate.parse(it.date) }
         // From when each asset counts: its first purchase, or its first recorded day if earlier (a
         // purchase undone the same day leaves only the record).
