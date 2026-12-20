@@ -1,5 +1,6 @@
 package app.pricewatch.data.balance
 
+import android.database.SQLException
 import app.pricewatch.data.db.BalanceDao
 import app.pricewatch.data.db.BalanceDayRow
 import app.pricewatch.data.db.HoldingChangeRow
@@ -26,27 +27,32 @@ import kotlinx.coroutines.withContext
 
 /** What an update did. */
 data class BalanceUpdate(
-  /** The first and last day written; null when nothing was owned. */
+  /** The first and last day written; null when nothing was ever owned. */
   val from: LocalDate?,
   val to: LocalDate?,
   /** Assets whose prices could not be fetched this time; the next update tries again. */
   val failed: List<Asset> = emptyList(),
-  /** Currencies without an exchange rate into the balance currency; those holdings count as unknown. */
+  /** Currencies without an exchange rate into the history's currency; those holdings count as unknown. */
   val missingRates: Set<String> = emptySet(),
 )
 
 /**
- * Records the balance for every day since the last update: for each asset owned on any of those
- * days, its daily closes are fetched (at most [Settings.balanceParallelism] requests at a time),
- * converted into the balance currency and multiplied by the amount owned that day.
+ * Records the balance for every day it is missing, up to today: for each asset owned on any of
+ * those days, its daily closes are fetched (at most [Settings.balanceParallelism] requests at a
+ * time), converted into the history's currency and multiplied by the amount owned that day.
+ *
+ * Every day from an asset's first purchase on gets a row for it, with value 0 once it is sold, so
+ * the history shows the balance falling to zero and a later update can tell which days are done.
  */
 class BalanceUpdater(
   private val balance: BalanceRepository,
   private val balanceDao: BalanceDao,
   sources: List<MarketDataSource>,
   private val rates: ExchangeRates,
-  private val watchlist: () -> List<Asset>,
   private val settings: () -> Settings,
+  /** The currency stored values are in, and a way to record that they were converted. */
+  private val historyCurrency: () -> String,
+  private val onConverted: (String) -> Unit,
   private val onUpdated: (Long) -> Unit,
   private val ioDispatcher: CoroutineDispatcher,
   private val clock: () -> Long = System::currentTimeMillis,
@@ -54,74 +60,124 @@ class BalanceUpdater(
   private val sources: Map<Provider, MarketDataSource> = sources.associateBy { it.provider }
   private val running = Mutex()
 
-  /** Runs one update; a second caller waits for the first and then finds little left to do. */
-  suspend fun update(): BalanceUpdate =
-    running.withLock {
-      val today = balance.today()
-      val changes = balance.changes.value
-      val firstChange = changes.minOfOrNull { LocalDate.parse(it.effectiveDate) } ?: return BalanceUpdate(null, null)
-      // The last recorded day is done again: it may have been today, with prices still moving.
-      val lastRecorded = balance.days.value.maxOfOrNull { LocalDate.parse(it.date) }
-      val start = minOf(lastRecorded ?: firstChange, today).let { maxOf(it, firstChange) }
-      val days = generateSequence(start) { it.plusDays(1) }.takeWhile { !it.isAfter(today) }.toList()
+  /**
+   * Runs one update; a second caller waits for the first and then finds little left to do. Throws
+   * [DataException] only when the results cannot be saved.
+   */
+  suspend fun update(): BalanceUpdate {
+    val update =
+      running.withLock {
+        val today = balance.today()
+        val held = HoldingHistory(balance.changes.value)
+        val assets = balance.heldAssets.value
+        val recorded = balance.days.value.mapTo(HashSet()) { it.date to it.assetId }
+        val lastRecorded = balance.days.value.maxOfOrNull { LocalDate.parse(it.date) }
+        // From when each asset counts: its first purchase, or its first recorded day if earlier (a
+        // purchase undone the same day leaves only the record).
+        val firstRecorded =
+          balance.days.value.groupBy { it.assetId }.mapValues { (_, rows) -> rows.minOf { LocalDate.parse(it.date) } }
+        val owned: Map<String, LocalDate> =
+          assets.keys.mapNotNull { id -> listOfNotNull(held.firstHeld(id), firstRecorded[id]).minOrNull()?.let { id to it } }.toMap()
+        // The earliest day any asset still lacks, and the last recorded day again: it may have
+        // been today, with prices still moving.
+        val earliestMissing =
+          owned.mapNotNull { (id, since) -> daysBetween(since, today).firstOrNull { (it.toString() to id) !in recorded } }.minOrNull()
+        val start = listOfNotNull(earliestMissing, lastRecorded).minOrNull() ?: return@withLock BalanceUpdate(null, null)
+        val days = daysBetween(start, today)
 
-      val held = HoldingHistory(changes)
-      val assets = watchlist().filter { asset -> days.any { held.on(asset.id, it) > 0.0 } }
-      // A little earlier than needed, so the first days have a close to carry over weekends.
-      val fetchFrom = start.minusDays(LOOKBACK_DAYS)
-      val permits = Semaphore(settings().balanceParallelism.coerceIn(Settings.BALANCE_PARALLELISM_RANGE))
-      val results =
-        coroutineScope {
-          assets
-            .map { asset -> async { asset to runCatchingData { permits.withPermit { closesOf(asset, fetchFrom) } } } }
-            .awaitAll()
+        // Assets needing a row on some day: owned then, or sold earlier (a zero row).
+        val targets = assets.values.filter { asset -> owned[asset.id]?.let { !it.isAfter(today) } == true }
+        val toPrice = targets.filter { asset -> days.any { held.on(asset.id, it) > 0.0 } }
+        val zeroOnly = targets - toPrice.toSet()
+
+        // A little earlier than needed, so the first days have a close to carry over weekends.
+        val fetchFrom = start.minusDays(LOOKBACK_DAYS)
+        val permits = Semaphore(settings().balanceParallelism.coerceIn(Settings.BALANCE_PARALLELISM_RANGE))
+        val results =
+          coroutineScope {
+            toPrice.map { asset -> async { asset to runCatchingData { permits.withPermit { closesOf(asset, fetchFrom) } } } }.awaitAll()
+          }
+        // An empty answer values nothing; it must not replace what was recorded.
+        val fetched = results.mapNotNull { (asset, result) -> result.getOrNull()?.takeIf { it.isNotEmpty() }?.let { asset to it } }
+        val failed = toPrice.filter { asset -> fetched.none { it.first == asset } }.toMutableList()
+
+        val base = historyCurrency()
+        fun foreign(asset: Asset) = (ExchangeRates.normalize(asset.currency) ?: base) != base
+        val ratesByDay =
+          if (fetched.none { foreign(it.first) }) Result.success(emptyMap())
+          else runCatchingData { rates.daily(base, fetchFrom, today) }
+        // Without rates, holdings in other currencies keep what was recorded and are retried next time.
+        val priced = if (ratesByDay.isSuccess) fetched else fetched.filterNot { foreign(it.first) }
+        if (ratesByDay.isFailure) failed += fetched.filter { foreign(it.first) }.map { it.first }
+
+        val valued =
+          valueDays(days, priced + zeroOnly.map { it to emptyList() }, held, owned, base, ratesByDay.getOrDefault(emptyMap()))
+        val written = (priced.map { it.first } + zeroOnly).map { it.id }
+        saving {
+          balanceDao.replaceFrom(start.toString(), written, valued.rows)
+          balance.reloadDays()
         }
-      val fetched = results.mapNotNull { (asset, result) -> result.getOrNull()?.let { asset to it } }
-      val failed = results.filter { it.second.isFailure }.map { it.first }.toMutableList()
-
-      val base = settings().balanceCurrency
-      fun foreign(asset: Asset) = (ExchangeRates.normalize(asset.currency) ?: base) != base
-      val ratesByDay =
-        if (fetched.none { foreign(it.first) }) Result.success(emptyMap())
-        else runCatchingData { rates.daily(base, fetchFrom, today) }
-      // Without rates, holdings in other currencies keep what was recorded and are retried next time.
-      val closes = if (ratesByDay.isSuccess) fetched else fetched.filterNot { foreign(it.first) }
-      if (ratesByDay.isFailure) failed += fetched.filter { foreign(it.first) }.map { it.first }
-
-      val rows = valueDays(days, closes, held, base, ratesByDay.getOrDefault(emptyMap()))
-      val written = closes.map { it.first.id }
-      withContext(ioDispatcher) {
-        balanceDao.replaceFrom(start.toString(), written, rows.rows)
-        balance.reloadDays()
+        if (written.isNotEmpty()) onUpdated(clock())
+        BalanceUpdate(start, today, failed, valued.missingRates)
       }
-      if (written.isNotEmpty()) onUpdated(clock())
-      BalanceUpdate(start, today, failed, rows.missingRates)
+    // A change of currency that could not be converted earlier is tried again.
+    if (historyCurrency() != settings().balanceCurrency) {
+      try {
+        convert()
+      } catch (_: DataException) {
+        // Tried again after the next update.
+      }
     }
+    return update
+  }
 
   /**
-   * Converts every recorded day into the balance currency again, after it changed in Settings. The
-   * closes are stored, so only exchange rates are fetched: one request. Throws [DataException].
+   * Converts every recorded day into the balance currency chosen in Settings. The closes are
+   * stored, so only exchange rates are fetched: one request. Until it succeeds, the history stays
+   * in its old currency and says so. Throws [DataException].
    */
   suspend fun convert(): Unit =
     running.withLock {
-      val rows = balance.days.value
-      if (rows.isEmpty()) return@withLock
       val base = settings().balanceCurrency
+      if (historyCurrency() == base) return@withLock
+      val rows = balance.days.value
+      if (rows.isEmpty()) {
+        onConverted(base)
+        return@withLock
+      }
       val first = rows.minOf { LocalDate.parse(it.date) }
       val ratesByDay =
-        if (rows.all { it.currency == base }) emptyMap() else rates.daily(base, first.minusDays(LOOKBACK_DAYS), balance.today())
+        if (rows.all { it.currency == base || it.quantity == 0.0 }) emptyMap()
+        else rates.daily(base, first.minusDays(LOOKBACK_DAYS), balance.today())
       val rateDays = ratesByDay.keys.sorted()
       val converted =
         rows.map { row ->
-          val day = LocalDate.parse(row.date)
-          val perBase =
-            if (row.currency == base) 1.0
-            else (rateDays.lastOrNull { !it.isAfter(day) } ?: rateDays.firstOrNull())?.let { ratesByDay[it]?.get(row.currency) }
-          row.copy(value = perBase?.let { row.quantity * row.close / it })
+          when {
+            row.quantity == 0.0 -> row.copy(value = 0.0)
+            row.close == 0.0 && row.value == null -> row // no price that day: still unknown
+            else -> {
+              val day = LocalDate.parse(row.date)
+              val perBase =
+                if (row.currency == base) 1.0
+                else (rateDays.lastOrNull { !it.isAfter(day) } ?: rateDays.firstOrNull())?.let { ratesByDay[it]?.get(row.currency) }
+              row.copy(value = perBase?.let { row.quantity * row.close / it })
+            }
+          }
         }
-      withContext(ioDispatcher) {
+      saving {
         balanceDao.upsert(converted)
         balance.reloadDays()
+      }
+      onConverted(base)
+    }
+
+  /** Database work, with storage failures reported like any other failed update. */
+  private suspend fun saving(block: () -> Unit) =
+    withContext(ioDispatcher) {
+      try {
+        block()
+      } catch (e: SQLException) {
+        throw DataException(ErrorKind.SERVER, "Could not save the balance", e)
       }
     }
 
@@ -144,14 +200,21 @@ class BalanceUpdater(
   companion object {
     private const val LOOKBACK_DAYS = 10L
 
+    private fun daysBetween(from: LocalDate, to: LocalDate): List<LocalDate> =
+      generateSequence(from) { it.plusDays(1) }.takeWhile { !it.isAfter(to) }.toList()
+
     /**
-     * Each owned holding's value on each of [days]. A day without a bar or a rate (weekend, holiday)
-     * uses the latest one before it. [rates] gives, per day, units of each currency per one [base].
+     * Each holding's value on each of [days], from its first purchase on. A day without a bar or a
+     * rate (weekend, holiday) uses the latest one before it; a day before the asset's first bar is
+     * recorded with an unknown value. After a sale the value is 0. [rates] gives, per day, units of
+     * each currency per one [base].
      */
     internal fun valueDays(
       days: List<LocalDate>,
       closes: List<Pair<Asset, List<Candle>>>,
       held: HoldingHistory,
+      /** From which day each asset gets a row; by default its first purchase. */
+      since: Map<String, LocalDate> = emptyMap(),
       base: String,
       rates: Map<LocalDate, Map<String, Double>>,
     ): Valued {
@@ -161,10 +224,19 @@ class BalanceUpdater(
       for ((asset, candles) in closes) {
         val bars = candles.map { dateOf(it.timeMillis) to it.close }.sortedBy { it.first }
         val currency = ExchangeRates.normalize(asset.currency) ?: base
+        val from = since[asset.id] ?: held.firstHeld(asset.id) ?: continue
         for (day in days) {
+          if (day.isBefore(from)) continue
           val quantity = held.on(asset.id, day)
-          if (quantity <= 0.0) continue
-          val close = bars.lastOrNull { !it.first.isAfter(day) }?.second ?: continue
+          if (quantity <= 0.0) {
+            rows += BalanceDayRow(day.toString(), asset.id, 0.0, 0.0, currency, 0.0)
+            continue
+          }
+          val close = bars.lastOrNull { !it.first.isAfter(day) }?.second
+          if (close == null) {
+            rows += BalanceDayRow(day.toString(), asset.id, quantity, 0.0, currency, null)
+            continue
+          }
           val perBase =
             if (currency == base) 1.0
             else (rateDays.lastOrNull { !it.isAfter(day) } ?: rateDays.firstOrNull())?.let { rates[it]?.get(currency) }
@@ -187,4 +259,7 @@ class HoldingHistory(changes: List<HoldingChangeRow>) {
 
   fun on(assetId: String, day: LocalDate): Double =
     byAsset[assetId]?.lastOrNull { !it.first.isAfter(day) }?.second ?: 0.0
+
+  /** The first day the asset was owned at all; null if never. */
+  fun firstHeld(assetId: String): LocalDate? = byAsset[assetId]?.firstOrNull { it.second > 0.0 }?.first
 }

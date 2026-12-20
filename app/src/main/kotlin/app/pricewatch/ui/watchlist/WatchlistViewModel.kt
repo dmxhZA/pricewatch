@@ -139,13 +139,13 @@ class WatchlistViewModel(
     val index = watchlist.assets.value.indexOfFirst { it.id == asset.id }
     val amount = balance.holdings.value[asset.id]
     watchlist.remove(asset.id)
-    if (amount != null) balance.setHolding(asset.id, 0.0)
+    if (amount != null) balance.setHolding(asset, 0.0)
     return Removed(index, amount)
   }
 
   fun restore(asset: Asset, removed: Removed) {
     watchlist.add(asset, removed.index.coerceAtLeast(0))
-    removed.amount?.let { balance.setHolding(asset.id, it) }
+    removed.amount?.let { balance.setHolding(asset, it) }
   }
 
   private fun rowsOf(

@@ -3,9 +3,12 @@ package app.pricewatch.data.store
 import app.pricewatch.data.db.DbWriter
 import app.pricewatch.data.model.AssetGroup
 import app.pricewatch.data.news.NewsSource
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -58,6 +61,11 @@ data class DevicePreferences(
   val balanceParallelism: Int = Settings.DEFAULT_BALANCE_PARALLELISM,
   /** When the balance was last updated, in epoch millis; null before the first update. */
   val balanceUpdatedAtMillis: Long? = null,
+  /**
+   * The currency the recorded history is in. It differs from [balanceCurrency] only until a change
+   * of currency has been converted; null means the same as [balanceCurrency].
+   */
+  val balanceHistoryCurrency: String? = null,
   /**
    * The API key as version 1.1 stored it, in the clear. It is only here until it is settled (see
    * [ApiKeyStore]) and removed from the file; until then, other changes to the file must keep it.
@@ -132,7 +140,8 @@ class SettingsStore(
 
   fun setBalanceCurrency(currency: String) {
     _settings.update { it.copy(balanceCurrency = currency) }
-    preferences.update { it.copy(balanceCurrency = currency) }
+    // The history stays in its currency until it has been converted.
+    preferences.update { it.copy(balanceCurrency = currency, balanceHistoryCurrency = it.balanceHistoryCurrency ?: it.balanceCurrency) }
   }
 
   fun setBalanceUpdateHours(hours: Int) {
@@ -150,7 +159,19 @@ class SettingsStore(
   val balanceUpdatedAtMillis: Long?
     get() = preferences.value.value.balanceUpdatedAtMillis
 
+  /** [balanceUpdatedAtMillis] as it changes, for screens open while a background update finishes. */
+  val balanceUpdatedAt: Flow<Long?> = preferences.value.map { it.balanceUpdatedAtMillis }.distinctUntilChanged()
+
   fun setBalanceUpdatedAt(millis: Long) = preferences.update { it.copy(balanceUpdatedAtMillis = millis) }
+
+  /** The currency the recorded balance history is in; see [DevicePreferences.balanceHistoryCurrency]. */
+  val balanceHistoryCurrency: String
+    get() = preferences.value.value.let { it.balanceHistoryCurrency ?: it.balanceCurrency }
+
+  val balanceHistoryCurrencies: Flow<String> =
+    preferences.value.map { it.balanceHistoryCurrency ?: it.balanceCurrency }.distinctUntilChanged()
+
+  fun setBalanceHistoryCurrency(currency: String) = preferences.update { it.copy(balanceHistoryCurrency = currency) }
 
   fun setNewsSource(source: NewsSource) {
     _settings.update { it.copy(newsSource = source) }

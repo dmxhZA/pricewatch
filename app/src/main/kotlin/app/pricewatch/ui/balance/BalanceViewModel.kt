@@ -44,8 +44,17 @@ data class BalanceUiState(
   val total: Double? = null,
   /** Owned assets whose value is unknown right now (no price or no exchange rate yet). */
   val unpriced: List<Asset> = emptyList(),
-  /** Recorded days within [range], oldest first. */
+  /** Recorded days within [range], oldest first, in [historyCurrency]. */
   val history: List<BalancePoint> = emptyList(),
+  /** How many days are recorded in all, whatever the range; the range choice needs two. */
+  val recordedDays: Int = 0,
+  /**
+   * The currency [history] is in: [currency], except after a change of currency that could not be
+   * converted yet.
+   */
+  val historyCurrency: String = currency,
+  /** The user owns something, priced or not. */
+  val hasHoldings: Boolean = false,
   val range: BalanceRange = BalanceRange.MONTH,
   val updating: Boolean = false,
   val lastUpdatedMillis: Long? = null,
@@ -66,23 +75,18 @@ class BalanceViewModel(
   private val range = MutableStateFlow(BalanceRange.MONTH)
   /** Units of each currency per one balance currency, latest known; for today's values. */
   private val latestRates = MutableStateFlow<Map<String, Double>>(emptyMap())
-  private val status = MutableStateFlow(Status(lastUpdatedMillis = settings.balanceUpdatedAtMillis))
+  private val status = MutableStateFlow(Status())
 
-  private data class Status(
-    val updating: Boolean = false,
-    val lastUpdatedMillis: Long? = null,
-    val lastUpdate: BalanceUpdate? = null,
-    val error: Boolean = false,
-  )
+  private data class Status(val updating: Boolean = false, val lastUpdate: BalanceUpdate? = null, val error: Boolean = false)
 
   val uiState: StateFlow<BalanceUiState> =
     combine(
         combine(watchlist.assets, balance.holdings, market.quotes, ::Triple),
         combine(balance.days, range, ::Pair),
         latestRates,
-        status,
-        settings.settings,
-      ) { (assets, holdings, quotes), (days, range), rates, status, settings ->
+        combine(status, settings.balanceUpdatedAt, ::Pair),
+        combine(settings.settings, settings.balanceHistoryCurrencies, ::Pair),
+      ) { (assets, holdings, quotes), (days, range), rates, (status, updatedAt), (settings, historyCurrency) ->
         val currency = settings.balanceCurrency
         val rows =
           assets.map { asset ->
@@ -98,9 +102,12 @@ class BalanceViewModel(
           total = owned.mapNotNull { it.value }.takeIf { it.isNotEmpty() }?.sum(),
           unpriced = owned.filter { it.value == null }.map { it.asset },
           history = if (cutoff == null) history else history.filter { it.date.isAfter(cutoff) },
+          recordedDays = history.size,
+          historyCurrency = historyCurrency,
+          hasHoldings = holdings.isNotEmpty(),
           range = range,
           updating = status.updating,
-          lastUpdatedMillis = status.lastUpdatedMillis,
+          lastUpdatedMillis = updatedAt,
           lastUpdate = status.lastUpdate,
           updateError = status.error,
         )
@@ -118,7 +125,7 @@ class BalanceViewModel(
   /** Saves what the user typed; returns false when it is not a number. Blank means none. */
   fun setAmount(asset: Asset, text: String): Boolean {
     val amount = parseAmount(text) ?: return false
-    balance.setHolding(asset.id, amount)
+    balance.setHolding(asset, amount)
     viewModelScope.launch { market.refresh(listOf(asset)) }
     return true
   }
@@ -130,9 +137,11 @@ class BalanceViewModel(
     viewModelScope.launch {
       try {
         val update = updater.update()
-        status.update { it.copy(updating = false, lastUpdate = update, lastUpdatedMillis = settings.balanceUpdatedAtMillis) }
+        status.update { it.copy(lastUpdate = update) }
       } catch (e: DataException) {
-        status.update { it.copy(updating = false, error = true) }
+        status.update { it.copy(error = true) }
+      } finally {
+        status.update { it.copy(updating = false) }
       }
     }
     refreshPrices()

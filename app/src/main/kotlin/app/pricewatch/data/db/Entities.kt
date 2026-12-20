@@ -179,3 +179,24 @@ data class BalanceDayRow(
   val currency: String,
   val value: Double?,
 )
+
+/**
+ * An asset the user has owned at some point. Kept apart from the watchlist so that days on which
+ * it was owned can still be valued after it is removed from the list.
+ */
+@Entity(tableName = "held_assets")
+data class HeldAssetRow(
+  @PrimaryKey val id: String,
+  val provider: Provider,
+  val symbol: String,
+  val name: String,
+  val type: AssetType,
+  val exchange: String?,
+  val currency: String?,
+) {
+  fun toAsset() = Asset(provider, symbol, name, type, exchange, currency)
+
+  companion object {
+    fun of(asset: Asset) = HeldAssetRow(asset.id, asset.provider, asset.symbol, asset.name, asset.type, asset.exchange, asset.currency)
+  }
+}

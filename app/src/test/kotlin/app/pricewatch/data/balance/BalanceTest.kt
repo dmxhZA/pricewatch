@@ -1,6 +1,10 @@
 package app.pricewatch.data.balance
 
+import android.database.sqlite.SQLiteFullException
+import app.pricewatch.data.db.BalanceDao
 import app.pricewatch.data.db.DbWriter
+import app.pricewatch.data.db.HeldAssetRow
+import app.pricewatch.data.db.HoldingDao
 import app.pricewatch.data.db.HoldingChangeRow
 import app.pricewatch.data.db.PriceDatabase
 import app.pricewatch.data.model.Asset
@@ -35,6 +39,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -81,28 +86,43 @@ class BalanceTest {
     }
   }
 
-  private inner class Fixture(scope: TestScope, today: String, settings: Settings = Settings(), rates: FakeHttp? = null) {
+  private inner class Fixture(
+    scope: TestScope,
+    today: String,
+    settings: Settings = Settings(),
+    rates: FakeHttp? = null,
+    holdingDao: (PriceDatabase) -> HoldingDao = { it.holdings() },
+    balanceDao: (PriceDatabase) -> BalanceDao = { it.balance() },
+  ) {
     var today = day(today)
     var settings = settings
+    var historyCurrency = settings.balanceCurrency
     val db: PriceDatabase = openDatabase(folder.root)
     val stocks = DailySource(Provider.TWELVE_DATA)
     val crypto = DailySource(Provider.COINBASE)
-    val watchlist = mutableListOf<Asset>()
     val http = rates ?: FakeHttp { HttpResponse(503, "") }
     val io = StandardTestDispatcher(scope.testScheduler)
-    val balance =
-      BalanceRepository(
-        db.holdings(),
-        db.balance(),
-        DbWriter(scope.backgroundScope, io),
-        clock = { this.today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() },
-        zone = { ZoneOffset.UTC },
-      )
+    val writer = DbWriter(scope.backgroundScope, io)
+    val clock = { this.today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }
+    val balance = BalanceRepository(holdingDao(db), db.balance(), writer, clock = clock, zone = { ZoneOffset.UTC })
     var updatedAt: Long? = null
     val updater =
-      BalanceUpdater(balance, db.balance(), listOf(stocks, crypto), ExchangeRates(http), { watchlist }, { this.settings }, { updatedAt = it }, io)
+      BalanceUpdater(
+        balance,
+        balanceDao(db),
+        listOf(stocks, crypto),
+        ExchangeRates(http),
+        settings = { this.settings },
+        historyCurrency = { historyCurrency },
+        onConverted = { historyCurrency = it },
+        onUpdated = { updatedAt = it },
+        ioDispatcher = io,
+      )
 
     fun totals() = balance.history.associate { it.date.toString() to it.total }
+
+    /** The repository as the app would load it after a restart. */
+    fun reopened() = BalanceRepository(openDatabase(folder.root).holdings(), openDatabase(folder.root).balance(), writer, clock, { ZoneOffset.UTC })
   }
 
   @Test
@@ -142,7 +162,14 @@ class BalanceTest {
     assertEquals(listOf("2026-12-04", "2026-12-05", "2026-12-06"), valued.rows.map { it.date })
     assertTrue(valued.missingRates.isEmpty())
 
-    val noRate = BalanceUpdater.valueDays(listOf(day("2026-12-04")), listOf(euroStock to listOf(bar("2026-12-04", 200.0))), held, "USD", emptyMap())
+    val noRate =
+      BalanceUpdater.valueDays(
+        listOf(day("2026-12-04")),
+        listOf(euroStock to listOf(bar("2026-12-04", 200.0))),
+        held,
+        base = "USD",
+        rates = emptyMap(),
+      )
     assertNull(noRate.rows.single().value)
     assertEquals(setOf("EUR"), noRate.missingRates)
   }
@@ -150,10 +177,9 @@ class BalanceTest {
   @Test
   fun `an update records every day since the last one, with the amounts held then`() = runTest {
     val f = Fixture(this, today = "2026-12-03")
-    f.watchlist += Assets.bitcoin
     f.crypto.bars[Assets.bitcoin.symbol] =
       listOf(bar("2026-12-01", 100.0), bar("2026-12-02", 110.0), bar("2026-12-03", 120.0), bar("2026-12-04", 130.0))
-    f.balance.setHolding(Assets.bitcoin.id, 2.0)
+    f.balance.setHolding(Assets.bitcoin, 2.0)
     runCurrent()
 
     f.updater.update()
@@ -164,7 +190,7 @@ class BalanceTest {
     f.today = day("2026-12-04")
     f.updater.update()
     f.today = day("2026-12-05")
-    f.balance.setHolding(Assets.bitcoin.id, 1.0)
+    f.balance.setHolding(Assets.bitcoin, 1.0)
     f.updater.update()
 
     assertEquals(mapOf("2026-12-03" to 240.0, "2026-12-04" to 260.0, "2026-12-05" to 130.0), f.totals())
@@ -176,10 +202,9 @@ class BalanceTest {
   fun `no more requests run at once than the setting allows`() = runTest {
     val f = Fixture(this, today = "2026-12-03", settings = Settings(balanceParallelism = 2))
     val stocks = (1..5).map { Assets.stock("S$it") }
-    f.watchlist += stocks
     stocks.forEach {
       f.stocks.bars[it.symbol] = listOf(bar("2026-12-03", 10.0))
-      f.balance.setHolding(it.id, 1.0)
+      f.balance.setHolding(it, 1.0)
     }
     runCurrent()
     val gate = CompletableDeferred<Unit>()
@@ -199,11 +224,10 @@ class BalanceTest {
   @Test
   fun `an asset that fails keeps what was recorded and is retried next time`() = runTest {
     val f = Fixture(this, today = "2026-12-03")
-    f.watchlist += listOf(Assets.bitcoin, Assets.ether)
     f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0))
     f.crypto.bars[Assets.ether.symbol] = listOf(bar("2026-12-03", 10.0))
-    f.balance.setHolding(Assets.bitcoin.id, 1.0)
-    f.balance.setHolding(Assets.ether.id, 1.0)
+    f.balance.setHolding(Assets.bitcoin, 1.0)
+    f.balance.setHolding(Assets.ether, 1.0)
     runCurrent()
     f.updater.update()
     assertEquals(mapOf("2026-12-03" to 110.0), f.totals())
@@ -220,9 +244,8 @@ class BalanceTest {
   fun `holdings in another currency are converted, and kept as they were when rates fail`() = runTest {
     var ratesAnswer: HttpResponse = ok("""{"base":"EUR","rates":{"2026-12-03":{"USD":1.25}}}""")
     val f = Fixture(this, today = "2026-12-03", settings = Settings(balanceCurrency = "EUR"), rates = FakeHttp { ratesAnswer })
-    f.watchlist += Assets.bitcoin
     f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0))
-    f.balance.setHolding(Assets.bitcoin.id, 1.0)
+    f.balance.setHolding(Assets.bitcoin, 1.0)
     runCurrent()
 
     f.updater.update()
@@ -239,15 +262,15 @@ class BalanceTest {
   @Test
   fun `a new balance currency converts what is recorded without fetching prices`() = runTest {
     val f = Fixture(this, today = "2026-12-03", rates = FakeHttp { ok("""{"base":"EUR","rates":{"2026-12-01":{"USD":2.0}}}""") })
-    f.watchlist += Assets.bitcoin
     f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0))
-    f.balance.setHolding(Assets.bitcoin.id, 1.0)
+    f.balance.setHolding(Assets.bitcoin, 1.0)
     runCurrent()
     f.updater.update()
     val priceCalls = f.crypto.calls.size
 
     f.settings = f.settings.copy(balanceCurrency = "EUR")
     f.updater.convert()
+    assertEquals("EUR", f.historyCurrency)
 
     assertEquals(mapOf("2026-12-03" to 50.0), f.totals())
     assertEquals(priceCalls, f.crypto.calls.size)
@@ -256,7 +279,6 @@ class BalanceTest {
   @Test
   fun `nothing owned means nothing to do`() = runTest {
     val f = Fixture(this, today = "2026-12-03")
-    f.watchlist += Assets.bitcoin
     val update = f.updater.update()
     assertNull(update.from)
     assertTrue(f.crypto.calls.isEmpty())
@@ -271,5 +293,159 @@ class BalanceTest {
     assertEquals(0.0, BalanceViewModel.parseAmount("")!!, 0.0)
     assertNull(BalanceViewModel.parseAmount("abc"))
     assertNull(BalanceViewModel.parseAmount("-1"))
+  }
+
+  @Test
+  fun `a holding whose save failed is saved by the next change, of any asset`() = runTest {
+    var failNext = false
+    val f =
+      Fixture(
+        this,
+        today = "2026-12-03",
+        holdingDao = { db ->
+          object : HoldingDao by db.holdings() {
+            override fun save(assets: List<HeldAssetRow>, changes: List<HoldingChangeRow>) {
+              if (failNext) {
+                failNext = false
+                throw SQLiteFullException("disk full")
+              }
+              db.holdings().save(assets, changes)
+            }
+          }
+        },
+      )
+    failNext = true
+    f.balance.setHolding(Assets.bitcoin, 2.0)
+    runCurrent()
+    assertTrue("not saved yet", f.reopened().holdings.value.isEmpty())
+
+    f.balance.setHolding(Assets.ether, 1.0)
+    runCurrent()
+
+    assertEquals(mapOf(Assets.bitcoin.id to 2.0, Assets.ether.id to 1.0), f.reopened().holdings.value)
+  }
+
+  @Test
+  fun `a day one asset missed is filled when it recovers, even after later days`() = runTest {
+    val f = Fixture(this, today = "2026-12-04")
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-04", 100.0), bar("2026-12-05", 100.0), bar("2026-12-06", 100.0))
+    f.crypto.bars[Assets.ether.symbol] = listOf(bar("2026-12-04", 10.0), bar("2026-12-05", 10.0), bar("2026-12-06", 10.0))
+    f.balance.setHolding(Assets.bitcoin, 1.0)
+    f.balance.setHolding(Assets.ether, 1.0)
+    runCurrent()
+
+    f.crypto.failing += Assets.ether.symbol
+    f.updater.update()
+    f.today = day("2026-12-05")
+    f.updater.update()
+    assertEquals(mapOf("2026-12-04" to 100.0, "2026-12-05" to 100.0), f.totals())
+
+    f.crypto.failing.clear()
+    f.today = day("2026-12-06")
+    f.updater.update()
+
+    assertEquals(mapOf("2026-12-04" to 110.0, "2026-12-05" to 110.0, "2026-12-06" to 110.0), f.totals())
+  }
+
+  @Test
+  fun `an asset sold and gone from the watchlist is still valued for the days it was owned`() = runTest {
+    val f = Fixture(this, today = "2026-12-01")
+    f.crypto.bars[Assets.ether.symbol] = listOf(bar("2026-12-01", 10.0), bar("2026-12-02", 20.0))
+    f.balance.setHolding(Assets.ether, 1.0)
+    runCurrent()
+    f.updater.update()
+
+    // Removed on Dec 3, before the update that covers Dec 2.
+    f.today = day("2026-12-03")
+    f.balance.setHolding(Assets.ether, 0.0)
+    runCurrent()
+    f.updater.update()
+
+    // Dec 2 is valued from the asset kept with the holding; from the sale on, the balance is 0.
+    assertEquals(mapOf("2026-12-01" to 10.0, "2026-12-02" to 20.0, "2026-12-03" to 0.0), f.totals())
+  }
+
+  @Test
+  fun `selling everything replaces the day's value with zero and the history goes on at zero`() = runTest {
+    val f = Fixture(this, today = "2026-12-03")
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0))
+    f.balance.setHolding(Assets.bitcoin, 2.0)
+    runCurrent()
+    f.updater.update()
+    assertEquals(mapOf("2026-12-03" to 200.0), f.totals())
+
+    f.balance.setHolding(Assets.bitcoin, 0.0)
+    runCurrent()
+    f.updater.update()
+    f.today = day("2026-12-04")
+    f.updater.update()
+
+    assertEquals(mapOf("2026-12-03" to 0.0, "2026-12-04" to 0.0), f.totals())
+  }
+
+  @Test
+  fun `an empty answer for prices keeps what was recorded and counts as failed`() = runTest {
+    val f = Fixture(this, today = "2026-12-03")
+    f.stocks.bars[Assets.apple.symbol] = listOf(bar("2026-12-03", 300.0))
+    f.balance.setHolding(Assets.apple, 1.0)
+    runCurrent()
+    f.updater.update()
+
+    f.stocks.bars[Assets.apple.symbol] = emptyList()
+    val update = f.updater.update()
+
+    assertEquals(listOf(Assets.apple), update.failed)
+    assertEquals(mapOf("2026-12-03" to 300.0), f.totals())
+  }
+
+  @Test
+  fun `a conversion that fails keeps the old currency and is retried by the next update`() = runTest {
+    var online = false
+    val f = Fixture(this, today = "2026-12-03", rates = FakeHttp { if (online) ok("""{"rates":{"2026-12-03":{"USD":2.0}}}""") else HttpResponse(503, "") })
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0))
+    f.balance.setHolding(Assets.bitcoin, 1.0)
+    runCurrent()
+    f.updater.update()
+
+    f.settings = f.settings.copy(balanceCurrency = "EUR")
+    try {
+      f.updater.convert()
+    } catch (_: DataException) {
+      // offline
+    }
+    assertEquals("still in dollars, and labelled so", "USD", f.historyCurrency)
+    assertEquals(mapOf("2026-12-03" to 100.0), f.totals())
+
+    online = true
+    f.updater.update()
+
+    assertEquals("EUR", f.historyCurrency)
+    assertEquals(mapOf("2026-12-03" to 50.0), f.totals())
+  }
+
+  @Test
+  fun `a database that cannot be written fails the update with a data error`() = runTest {
+    val f =
+      Fixture(
+        this,
+        today = "2026-12-03",
+        balanceDao = { db ->
+          object : BalanceDao by db.balance() {
+            override fun replaceFrom(fromDate: String, assetIds: Collection<String>, rows: List<app.pricewatch.data.db.BalanceDayRow>) =
+              throw SQLiteFullException("disk full")
+          }
+        },
+      )
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0))
+    f.balance.setHolding(Assets.bitcoin, 1.0)
+    runCurrent()
+
+    try {
+      f.updater.update()
+      fail("expected a data error")
+    } catch (e: DataException) {
+      assertEquals(ErrorKind.SERVER, e.kind)
+    }
+    assertNull(f.updatedAt)
   }
 }

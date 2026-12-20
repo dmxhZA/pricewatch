@@ -136,6 +136,8 @@ internal object PreviewData {
           BalanceRow(sp500, null, null),
         ),
       total = 22_087.64,
+      hasHoldings = true,
+      recordedDays = 30,
       history =
         (0 until 30).map { i ->
           BalancePoint(

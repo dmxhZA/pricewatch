@@ -10,6 +10,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import app.pricewatch.PriceWatchApplication
+import app.pricewatch.data.model.DataException
 import java.util.concurrent.TimeUnit
 
 /** Updates the balance in the background, on the schedule chosen in Settings. */
@@ -17,9 +18,15 @@ class BalanceWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 
   override suspend fun doWork(): Result {
     val app = applicationContext as? PriceWatchApplication ?: return Result.failure()
-    val update = app.container.balanceUpdater.update()
-    if (update.failed.isNotEmpty()) Log.w(TAG, "Could not update ${update.failed.map { it.symbol }}; next run retries")
-    return Result.success()
+    return try {
+      val update = app.container.balanceUpdater.update()
+      if (update.failed.isNotEmpty()) Log.w(TAG, "Could not update ${update.failed.map { it.symbol }}; next run retries")
+      Result.success()
+    } catch (e: DataException) {
+      // The results could not be saved; WorkManager tries again later, with back-off.
+      Log.w(TAG, "Balance update failed", e)
+      Result.retry()
+    }
   }
 
   companion object {

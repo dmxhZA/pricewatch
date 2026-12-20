@@ -110,11 +110,22 @@ interface HoldingDao {
 
   @Upsert fun upsertChange(row: HoldingChangeRow)
 
+  @Query("SELECT * FROM held_assets") fun heldAssets(): List<HeldAssetRow>
+
+  @Upsert fun upsertHeldAssets(rows: List<HeldAssetRow>)
+
   /** Sets what the user owns from [change]'s date on; zero removes the current holding. */
   @Transaction
   fun set(change: HoldingChangeRow) {
     if (change.quantity == 0.0) delete(change.assetId) else upsert(HoldingRow(change.assetId, change.quantity))
     upsertChange(change)
+  }
+
+  /** Saves [changes] and the assets they concern, all or nothing. */
+  @Transaction
+  fun save(assets: List<HeldAssetRow>, changes: List<HoldingChangeRow>) {
+    upsertHeldAssets(assets)
+    changes.forEach { set(it) }
   }
 }
 

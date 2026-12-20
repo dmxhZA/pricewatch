@@ -90,9 +90,9 @@ fun BalanceScreen(
   ) { innerPadding ->
     Column(Modifier.padding(innerPadding).fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
       Total(state)
-      if (state.history.size >= 2) {
+      if (state.recordedDays >= 2) {
         Chart(state, onSelectRange)
-      } else if (state.total != null) {
+      } else if (state.hasHoldings) {
         Note("The chart starts once the balance has been recorded on two days. It is updated in the background; Update now records today.")
       }
       UpdateStatus(state, onUpdateNow)
@@ -113,7 +113,13 @@ fun BalanceScreen(
 private fun Total(state: BalanceUiState) {
   Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
     if (state.total == null) {
-      Text("Enter how much you own of each asset below to see your balance.", style = MaterialTheme.typography.bodyLarge)
+      if (state.hasHoldings) {
+        // Amounts are saved, but nothing can be valued yet.
+        Text("Your balance can't be worked out yet.", style = MaterialTheme.typography.bodyLarge)
+        Note("No price or exchange rate yet for ${state.unpriced.joinToString { it.symbol }}. Try Update now when you're online.", padded = false)
+      } else {
+        Text("Enter how much you own of each asset below to see your balance.", style = MaterialTheme.typography.bodyLarge)
+      }
       return
     }
     Row(verticalAlignment = Alignment.Bottom) {
@@ -126,7 +132,8 @@ private fun Total(state: BalanceUiState) {
       )
     }
     val first = state.history.firstOrNull()?.total
-    if (first != null && first > 0 && state.history.size >= 2) {
+    // A change is only meaningful when the history is in the same currency as today's total.
+    if (first != null && first > 0 && state.history.size >= 2 && state.historyCurrency == state.currency) {
       val change = state.total - first
       ChangeLabel(change, change / first * 100, state.total, type = null, suffix = rangeDescription(state.range))
     }
@@ -146,6 +153,13 @@ private fun Chart(state: BalanceUiState, onSelectRange: (BalanceRange) -> Unit) 
       FilterChip(selected = range == state.range, onClick = { onSelectRange(range) }, label = { Text(range.label) })
     }
   }
+  if (state.historyCurrency != state.currency) {
+    Note("History is shown in ${state.historyCurrency} until it can be converted to ${state.currency}; that needs a connection.")
+  }
+  if (state.history.size < 2) {
+    Note("Too few days recorded in this range to draw a chart; choose a longer one.")
+    return
+  }
   var selected by rememberSaveable { mutableStateOf<Int?>(null) }
   val candles =
     state.history.map {
@@ -156,7 +170,7 @@ private fun Chart(state: BalanceUiState, onSelectRange: (BalanceRange) -> Unit) 
   Box(Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
     if (selectedPoint != null) {
       Text(
-        "${Formatters.price(selectedPoint.total)} ${state.currency} · ${selectedPoint.date}",
+        "${Formatters.price(selectedPoint.total)} ${state.historyCurrency} · ${selectedPoint.date}",
         style = MaterialTheme.typography.bodyMedium.tabular,
       )
     }
@@ -171,6 +185,7 @@ private fun Chart(state: BalanceUiState, onSelectRange: (BalanceRange) -> Unit) 
       onSelect = { selected = it },
       surface = MaterialTheme.colorScheme.background,
       modifier = Modifier.fillMaxSize(),
+      title = "Balance chart, ${state.range.label}, in ${state.historyCurrency}",
     )
   }
 }
@@ -188,7 +203,8 @@ private fun UpdateStatus(state: BalanceUiState, onUpdateNow: () -> Unit) {
       color = MaterialTheme.colorScheme.onSurfaceVariant,
       modifier = Modifier.weight(1f),
     )
-    OutlinedButton(onClick = onUpdateNow, enabled = !state.updating && state.total != null) { Text("Update now") }
+    // Also when nothing can be valued yet: the update is what fetches missing prices and rates.
+    OutlinedButton(onClick = onUpdateNow, enabled = !state.updating && state.hasHoldings) { Text("Update now") }
   }
   val update = state.lastUpdate
   when {
@@ -265,6 +281,13 @@ private fun BalancePreview() {
 @Composable
 private fun BalanceEmptyDarkPreview() {
   PriceWatchTheme(darkTheme = true) {
-    BalanceScreen(PreviewData.balance.copy(rows = PreviewData.balance.rows.map { it.copy(quantity = null, value = null) }, total = null, history = emptyList()), {}, { _, _ -> true }, {}, {})
+    BalanceScreen(PreviewData.balance.copy(
+        rows = PreviewData.balance.rows.map { it.copy(quantity = null, value = null) },
+        total = null,
+        history = emptyList(),
+        recordedDays = 0,
+        hasHoldings = false,
+        lastUpdatedMillis = null,
+      ), {}, { _, _ -> true }, {}, {})
   }
 }

@@ -34,7 +34,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -112,8 +111,9 @@ class AppContainer(
       balanceDao = database.balance(),
       sources = listOf(twelveData, coinbase),
       rates = exchangeRates,
-      watchlist = { watchlistStore.assets.value },
       settings = { settingsStore.settings.value },
+      historyCurrency = { settingsStore.balanceHistoryCurrency },
+      onConverted = settingsStore::setBalanceHistoryCurrency,
       onUpdated = settingsStore::setBalanceUpdatedAt,
       ioDispatcher = ioDispatcher,
       clock = clock,
@@ -127,12 +127,14 @@ class AppContainer(
         settingsStore.settings.map { it.balanceUpdateHours }.distinctUntilChanged().collect { scheduleBalanceUpdates(it) }
       }
     }
-    // A new balance currency converts what is recorded; prices are not fetched again.
+    // A new balance currency converts what is recorded; prices are not fetched again. This also
+    // runs at start, so a conversion that failed (offline, say) is tried again.
     scope.launch {
-      settingsStore.settings.map { it.balanceCurrency }.distinctUntilChanged().drop(1).collect {
+      settingsStore.settings.map { it.balanceCurrency }.distinctUntilChanged().collect {
         try {
           balanceUpdater.convert()
         } catch (e: DataException) {
+          // The history stays in its old currency, labelled as such, until a later try succeeds.
           Log.w("AppContainer", "Could not convert the balance into $it", e)
         }
       }

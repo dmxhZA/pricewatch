@@ -187,9 +187,8 @@ fun WatchlistScreen(
             if (!isEmpty) {
               IconButton(onClick = { editing = true }) { Icon(Icons.Default.Edit, contentDescription = "Edit watchlist") }
             }
-            if (!isEmpty) {
-              IconButton(onClick = onBalance) { Icon(Icons.Default.AccountBox, contentDescription = "My balance") }
-            }
+            // Also with an empty list: what was owned before stays on record.
+            IconButton(onClick = onBalance) { Icon(Icons.Default.AccountBox, contentDescription = "My balance") }
             IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
           }
         },

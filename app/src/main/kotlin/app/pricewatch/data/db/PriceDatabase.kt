@@ -24,6 +24,7 @@ import java.io.File
       HoldingRow::class,
       HoldingChangeRow::class,
       BalanceDayRow::class,
+      HeldAssetRow::class,
     ],
   version = 2,
   exportSchema = true,
