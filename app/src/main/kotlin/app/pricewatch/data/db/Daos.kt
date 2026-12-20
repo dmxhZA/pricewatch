@@ -97,3 +97,56 @@ interface ImportDao {
 
   @Upsert fun markDone(row: CompletedImportRow)
 }
+
+@Dao
+interface HoldingDao {
+  @Query("SELECT * FROM holdings") fun all(): List<HoldingRow>
+
+  @Query("SELECT * FROM holding_changes ORDER BY effective_date") fun changes(): List<HoldingChangeRow>
+
+  @Upsert fun upsert(row: HoldingRow)
+
+  @Query("DELETE FROM holdings WHERE asset_id = :assetId") fun delete(assetId: String)
+
+  @Upsert fun upsertChange(row: HoldingChangeRow)
+
+  @Query("SELECT * FROM held_assets") fun heldAssets(): List<HeldAssetRow>
+
+  @Upsert fun upsertHeldAssets(rows: List<HeldAssetRow>)
+
+  /** Sets what the user owns from [change]'s date on; zero removes the current holding. */
+  @Transaction
+  fun set(change: HoldingChangeRow) {
+    if (change.quantity == 0.0) delete(change.assetId) else upsert(HoldingRow(change.assetId, change.quantity))
+    upsertChange(change)
+  }
+
+  /** Saves [changes] and the assets they concern, all or nothing. */
+  @Transaction
+  fun save(assets: List<HeldAssetRow>, changes: List<HoldingChangeRow>) {
+    upsertHeldAssets(assets)
+    changes.forEach { set(it) }
+  }
+}
+
+@Dao
+interface BalanceDao {
+  @Query("SELECT * FROM balance_days ORDER BY date") fun all(): List<BalanceDayRow>
+
+  @Query("SELECT MAX(date) FROM balance_days") fun lastDate(): String?
+
+  @Upsert fun upsert(rows: List<BalanceDayRow>)
+
+  @Query("DELETE FROM balance_days WHERE date >= :fromDate AND asset_id IN (:assetIds)")
+  fun deleteFrom(fromDate: String, assetIds: Collection<String>)
+
+  /**
+   * Replaces what is recorded from [fromDate] on for [assetIds], so a day is never half old and half
+   * new. Other assets' rows (say, ones whose prices could not be fetched this time) stay.
+   */
+  @Transaction
+  fun replaceFrom(fromDate: String, assetIds: Collection<String>, rows: List<BalanceDayRow>) {
+    deleteFrom(fromDate, assetIds)
+    upsert(rows)
+  }
+}

@@ -2,8 +2,15 @@ package app.pricewatch
 
 import android.app.Application
 import android.content.Context
+import android.util.Log
 import app.pricewatch.data.MarketRepository
+import app.pricewatch.data.balance.AssetRemoval
+import app.pricewatch.data.balance.BalanceRepository
+import app.pricewatch.data.balance.BalanceUpdater
+import app.pricewatch.data.balance.BalanceWorker
+import app.pricewatch.data.balance.ExchangeRates
 import app.pricewatch.data.db.DbWriter
+import app.pricewatch.data.model.DataException
 import app.pricewatch.data.db.PriceDatabase
 import app.pricewatch.data.news.GoogleNews
 import app.pricewatch.data.news.NewsRepository
@@ -27,6 +34,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
  * The app's few long-lived objects, wired by hand. Everything lives under [storageDir] (the app's
@@ -42,6 +52,8 @@ class AppContainer(
   scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
   ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
   cipher: SecretCipher = KeystoreSecretCipher(),
+  /** Schedules the background balance update every given number of hours; tests leave it out. */
+  scheduleBalanceUpdates: ((Int) -> Unit)? = null,
 ) {
   val database = PriceDatabase.open(context, File(storageDir, PriceDatabase.FILE_NAME))
 
@@ -90,12 +102,50 @@ class AppContainer(
       clock = clock,
     )
 
+  val balance = BalanceRepository(database.holdings(), database.balance(), writer, clock)
+
+  val exchangeRates = ExchangeRates(http)
+
+  val assetRemoval = AssetRemoval(watchlistStore, balance)
+
+  val balanceUpdater =
+    BalanceUpdater(
+      balance = balance,
+      balanceDao = database.balance(),
+      sources = listOf(twelveData, coinbase),
+      rates = exchangeRates,
+      settings = { settingsStore.settings.value },
+      onUpdated = settingsStore::setBalanceUpdatedAt,
+      ioDispatcher = ioDispatcher,
+      clock = clock,
+    )
+
   init {
     repository.retainOnly(watchlistStore.assets.value.map { it.id }.toSet())
+    if (scheduleBalanceUpdates != null) {
+      // Follows the frequency chosen in Settings.
+      scope.launch {
+        settingsStore.settings.map { it.balanceUpdateHours }.distinctUntilChanged().collect { scheduleBalanceUpdates(it) }
+      }
+    }
+    // A new balance currency converts what is recorded; prices are not fetched again. This also
+    // runs at start, so a conversion that failed (offline, say) is tried again.
+    scope.launch {
+      settingsStore.settings.map { it.balanceCurrency }.distinctUntilChanged().collect {
+        try {
+          balanceUpdater.convert()
+        } catch (e: DataException) {
+          // The history stays in its old currency, labelled as such, until a later try succeeds.
+          Log.w("AppContainer", "Could not convert the balance into $it", e)
+        }
+      }
+    }
   }
 }
 
 open class PriceWatchApplication : Application() {
   /** Created on first use; tests substitute a container with canned network responses. */
-  open val container: AppContainer by lazy { AppContainer(this, filesDir) }
+  open val container: AppContainer by lazy {
+    AppContainer(this, filesDir, scheduleBalanceUpdates = { hours -> BalanceWorker.schedule(this, hours) })
+  }
 }

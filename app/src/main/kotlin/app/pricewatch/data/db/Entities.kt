@@ -147,3 +147,63 @@ class SecretRow(@PrimaryKey val name: String, @ColumnInfo(typeAffinity = ColumnI
 /** A one-time import that has finished, so it is never repeated over later changes. */
 @Entity(tableName = "completed_imports")
 data class CompletedImportRow(@PrimaryKey val name: String)
+
+/** How much of an asset the user owns now. A decimal amount: 0.25 BTC, 12 AAPL. */
+@Entity(tableName = "holdings")
+data class HoldingRow(@PrimaryKey @ColumnInfo(name = "asset_id") val assetId: String, val quantity: Double)
+
+/**
+ * A change to a holding, dated: from [effectiveDate] on, the user held [quantity]. The amount held
+ * on any past day is the latest change on or before it.
+ */
+@Entity(tableName = "holding_changes", primaryKeys = ["asset_id", "effective_date"])
+data class HoldingChangeRow(
+  @ColumnInfo(name = "asset_id") val assetId: String,
+  /** ISO date, for example `2026-12-20`, in the phone's time zone. */
+  @ColumnInfo(name = "effective_date") val effectiveDate: String,
+  val quantity: Double,
+)
+
+/**
+ * What one holding was worth at the end of one day. [value] is in [valueCurrency], the balance
+ * currency when it was recorded or last converted; [close] and [currency] are the asset's own, so
+ * values can be recomputed when that choice changes. Keeping the currency on the row means values
+ * and their currency are always saved together.
+ *
+ * Null [value]: unknown. With a [close] of 0 there was no price for the day (before the asset's
+ * first bar, or a provider that is late); otherwise there was no exchange rate yet.
+ */
+@Entity(tableName = "balance_days", primaryKeys = ["date", "asset_id"])
+data class BalanceDayRow(
+  /** ISO date, for example `2026-12-20`. */
+  val date: String,
+  @ColumnInfo(name = "asset_id") val assetId: String,
+  val quantity: Double,
+  val close: Double,
+  val currency: String,
+  val value: Double?,
+  @ColumnInfo(name = "value_currency") val valueCurrency: String,
+  /** Recorded on the day itself, with the price still moving; done again once the day is over. */
+  val provisional: Boolean = false,
+)
+
+/**
+ * An asset the user has owned at some point. Kept apart from the watchlist so that days on which
+ * it was owned can still be valued after it is removed from the list.
+ */
+@Entity(tableName = "held_assets")
+data class HeldAssetRow(
+  @PrimaryKey val id: String,
+  val provider: Provider,
+  val symbol: String,
+  val name: String,
+  val type: AssetType,
+  val exchange: String?,
+  val currency: String?,
+) {
+  fun toAsset() = Asset(provider, symbol, name, type, exchange, currency)
+
+  companion object {
+    fun of(asset: Asset) = HeldAssetRow(asset.id, asset.provider, asset.symbol, asset.name, asset.type, asset.exchange, asset.currency)
+  }
+}

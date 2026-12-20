@@ -587,4 +587,26 @@ class StoresTest {
       settings().settings.value.sectionOrder,
     )
   }
+
+  @Test
+  fun `balance settings survive a restart, and older files use the defaults`() = runTest {
+    file("settings.json", """{"autoRefreshSeconds":60}""")
+    val defaults = settings().settings.value
+    assertEquals("USD", defaults.balanceCurrency)
+    assertEquals(24, defaults.balanceUpdateHours)
+    assertEquals(5, defaults.balanceParallelism)
+
+    val store = settings()
+    store.setBalanceCurrency("EUR")
+    store.setBalanceUpdateHours(6)
+    store.setBalanceParallelism(42) // more than allowed
+    store.setBalanceUpdatedAt(1234L)
+    runCurrent()
+
+    val reopened = settings()
+    assertEquals("EUR", reopened.settings.value.balanceCurrency)
+    assertEquals(6, reopened.settings.value.balanceUpdateHours)
+    assertEquals(Settings.BALANCE_PARALLELISM_RANGE.last, reopened.settings.value.balanceParallelism)
+    assertEquals(1234L, reopened.balanceUpdatedAtMillis)
+  }
 }

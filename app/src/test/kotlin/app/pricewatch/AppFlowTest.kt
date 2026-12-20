@@ -311,6 +311,47 @@ class AppFlowTest {
   }
 
   @Test
+  fun `my balance takes amounts, values them and records the day`() {
+    addEtherFromSearch()
+    waitForText("68,161.53")
+
+    compose.onNodeWithContentDescription("My balance").performClick()
+    waitForText("Enter how much you own of each asset below to see your balance.")
+    compose.onNode(hasSetTextAction()).performTextInput("2,5")
+
+    // 2.5 × 68,161.53 USD
+    waitForText("170,403.83")
+    assertEquals(2.5, app.container.balance.holdings.value.values.single(), 0.0)
+
+    compose.onNodeWithText("Update now").performScrollTo().performClick()
+    waitFor("the day to be recorded") { app.container.balance.days.value.isNotEmpty() }
+    waitFor("the update to finish") { exists("Update now") && !exists("Updating…") }
+    compose.onNode(hasText("History updated", substring = true)).assertIsDisplayed()
+    assertTrue(app.http.requests.any { it.path.endsWith("/candles") && it.query["granularity"] == "86400" })
+
+    // Removing the asset means owning none of it from today on.
+    pressBack()
+    compose.onNodeWithContentDescription("Edit watchlist").performClick()
+    compose.onNodeWithContentDescription("Remove ETH-USD").performClick()
+    waitFor("the holding to go") { app.container.balance.holdings.value.isEmpty() }
+  }
+
+  @Test
+  fun `removing an owned asset from search also ends the holding`() {
+    addEtherFromSearch()
+    waitForText("68,161.53")
+    val ether = app.container.watchlistStore.assets.value.single()
+    app.container.balance.setHolding(ether, 1.0)
+
+    compose.onNodeWithContentDescription("Add asset").performClick()
+    waitForDescription("Remove ETH-USD from watchlist")
+    compose.onNodeWithContentDescription("Remove ETH-USD from watchlist").performClick()
+
+    waitFor("the holding to end") { app.container.balance.holdings.value.isEmpty() }
+    assertTrue(app.container.watchlistStore.assets.value.isEmpty())
+  }
+
+  @Test
   fun `back leaves edit mode before it leaves the app`() {
     addEtherFromSearch()
     compose.onNodeWithContentDescription("Edit watchlist").performClick()

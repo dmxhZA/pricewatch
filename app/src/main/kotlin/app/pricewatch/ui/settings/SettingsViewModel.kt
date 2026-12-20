@@ -50,6 +50,12 @@ class SettingsViewModel(private val store: SettingsStore, private val twelveData
 
   fun setNewsSource(source: NewsSource) = store.setNewsSource(source)
 
+  fun setBalanceCurrency(currency: String) = store.setBalanceCurrency(currency)
+
+  fun setBalanceUpdateHours(hours: Int) = store.setBalanceUpdateHours(hours)
+
+  fun setBalanceParallelism(requests: Int) = store.setBalanceParallelism(requests)
+
   fun checkKey() {
     checkJob?.cancel()
     checkJob =

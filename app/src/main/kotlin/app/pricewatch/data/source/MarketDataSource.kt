@@ -6,6 +6,7 @@ import app.pricewatch.data.model.ChartRange
 import app.pricewatch.data.model.Provider
 import app.pricewatch.data.model.Quote
 import app.pricewatch.data.model.SearchResult
+import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,6 +36,12 @@ interface MarketDataSource {
 
   /** Price history for the chart, oldest first. Empty when the provider has none for the range. */
   suspend fun history(asset: Asset, range: ChartRange): List<Candle>
+
+  /**
+   * One bar per trading day from [from] to today, oldest first, each stamped at 00:00 UTC of its
+   * calendar date. Used to record the balance's history. Empty when there are none.
+   */
+  suspend fun dailyCloses(asset: Asset, from: LocalDate): List<Candle>
 
   private companion object {
     val NOT_WAITING: StateFlow<Long?> = MutableStateFlow(null)

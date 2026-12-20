@@ -3,9 +3,12 @@ package app.pricewatch.data.store
 import app.pricewatch.data.db.DbWriter
 import app.pricewatch.data.model.AssetGroup
 import app.pricewatch.data.news.NewsSource
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -20,8 +23,26 @@ data class Settings(
   val newsSource: NewsSource = NewsSource.YAHOO,
   /** The order the watchlist's sections are shown in, top to bottom; every section exactly once. */
   val sectionOrder: List<AssetGroup> = AssetGroup.entries,
+  /** The currency the balance is shown in, an ISO code such as "USD". */
+  val balanceCurrency: String = DEFAULT_BALANCE_CURRENCY,
+  /** Hours between background updates of the balance. */
+  val balanceUpdateHours: Int = DEFAULT_BALANCE_UPDATE_HOURS,
+  /** How many price requests a balance update makes at the same time. */
+  val balanceParallelism: Int = DEFAULT_BALANCE_PARALLELISM,
 ) {
   companion object {
+    const val DEFAULT_BALANCE_CURRENCY = "USD"
+    const val DEFAULT_BALANCE_UPDATE_HOURS = 24
+    const val DEFAULT_BALANCE_PARALLELISM = 5
+
+    /** Choices offered in Settings. */
+    val BALANCE_UPDATE_CHOICES = listOf(24, 12, 6)
+    val BALANCE_PARALLELISM_RANGE = 1..10
+
+    /** Currencies the exchange rates cover (the European Central Bank's reference rates). */
+    val BALANCE_CURRENCIES =
+      listOf("USD", "EUR", "GBP", "CHF", "JPY", "CAD", "AUD", "NZD", "SEK", "NOK", "DKK", "PLN", "CZK", "HUF", "CNY", "HKD", "SGD", "KRW", "INR", "BRL", "MXN", "ZAR", "TRY", "ILS")
+
     const val DEFAULT_AUTO_REFRESH_SECONDS = 300
 
     /** Choices offered in Settings, in seconds. */
@@ -35,6 +56,12 @@ data class DevicePreferences(
   val autoRefreshSeconds: Int = Settings.DEFAULT_AUTO_REFRESH_SECONDS,
   val newsSource: NewsSource = NewsSource.YAHOO,
   val sectionOrder: List<AssetGroup> = AssetGroup.entries,
+  val balanceCurrency: String = Settings.DEFAULT_BALANCE_CURRENCY,
+  val balanceUpdateHours: Int = Settings.DEFAULT_BALANCE_UPDATE_HOURS,
+  val balanceParallelism: Int = Settings.DEFAULT_BALANCE_PARALLELISM,
+  /** When the balance was last updated, in epoch millis; null before the first update. */
+  val balanceUpdatedAtMillis: Long? = null,
+
   /**
    * The API key as version 1.1 stored it, in the clear. It is only here until it is settled (see
    * [ApiKeyStore]) and removed from the file; until then, other changes to the file must keep it.
@@ -61,6 +88,10 @@ class SettingsStore(
         autoRefreshSeconds = preferences.value.value.autoRefreshSeconds,
         newsSource = preferences.value.value.newsSource,
         sectionOrder = AssetGroup.completeOrder(preferences.value.value.sectionOrder),
+        balanceCurrency = preferences.value.value.balanceCurrency,
+        balanceUpdateHours = preferences.value.value.balanceUpdateHours,
+        balanceParallelism =
+          preferences.value.value.balanceParallelism.coerceIn(Settings.BALANCE_PARALLELISM_RANGE),
       )
     )
 
@@ -102,6 +133,31 @@ class SettingsStore(
     _settings.update { it.copy(sectionOrder = order) }
     preferences.update { it.copy(sectionOrder = order) }
   }
+
+  fun setBalanceCurrency(currency: String) {
+    _settings.update { it.copy(balanceCurrency = currency) }
+    preferences.update { it.copy(balanceCurrency = currency) }
+  }
+
+  fun setBalanceUpdateHours(hours: Int) {
+    _settings.update { it.copy(balanceUpdateHours = hours) }
+    preferences.update { it.copy(balanceUpdateHours = hours) }
+  }
+
+  fun setBalanceParallelism(requests: Int) {
+    val value = requests.coerceIn(Settings.BALANCE_PARALLELISM_RANGE)
+    _settings.update { it.copy(balanceParallelism = value) }
+    preferences.update { it.copy(balanceParallelism = value) }
+  }
+
+  /** When the balance was last updated; device state rather than a setting, kept in the same file. */
+  val balanceUpdatedAtMillis: Long?
+    get() = preferences.value.value.balanceUpdatedAtMillis
+
+  /** [balanceUpdatedAtMillis] as it changes, for screens open while a background update finishes. */
+  val balanceUpdatedAt: Flow<Long?> = preferences.value.map { it.balanceUpdatedAtMillis }.distinctUntilChanged()
+
+  fun setBalanceUpdatedAt(millis: Long) = preferences.update { it.copy(balanceUpdatedAtMillis = millis) }
 
   fun setNewsSource(source: NewsSource) {
     _settings.update { it.copy(newsSource = source) }

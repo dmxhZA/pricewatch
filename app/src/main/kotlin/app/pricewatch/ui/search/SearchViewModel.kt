@@ -3,6 +3,7 @@ package app.pricewatch.ui.search
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.pricewatch.data.MarketRepository
+import app.pricewatch.data.balance.AssetRemoval
 import app.pricewatch.data.model.Asset
 import app.pricewatch.data.model.AssetGroup
 import app.pricewatch.data.model.AssetType
@@ -51,6 +52,7 @@ class SearchViewModel(
   private val repository: MarketRepository,
   private val watchlist: WatchlistStore,
   settings: SettingsStore,
+  private val removal: AssetRemoval,
 ) : ViewModel() {
 
   private val query = MutableStateFlow("")
@@ -99,7 +101,10 @@ class SearchViewModel(
   /** Adds the asset to the end of the watchlist section the user chose. */
   fun add(asset: Asset, group: AssetGroup) = watchlist.add(asset.copy(group = group))
 
-  fun remove(asset: Asset) = watchlist.remove(asset.id)
+  /** Also ends what the user owns of it, as removing from the watchlist screen does. */
+  fun remove(asset: Asset) {
+    removal.remove(asset)
+  }
 
   private suspend fun search(provider: Provider, text: String): SectionState =
     try {

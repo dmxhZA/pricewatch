@@ -1,0 +1,110 @@
+package app.pricewatch.data.balance
+
+import app.pricewatch.data.db.BalanceDao
+import app.pricewatch.data.db.BalanceDayRow
+import app.pricewatch.data.db.DbWriter
+import app.pricewatch.data.db.HeldAssetRow
+import app.pricewatch.data.db.HoldingChangeRow
+import app.pricewatch.data.db.HoldingDao
+import app.pricewatch.data.model.Asset
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+/** One day's balance: the sum of every holding's value, in the history's currency. */
+data class BalancePoint(val date: LocalDate, val total: Double)
+
+/**
+ * What the user owns and what it was worth day by day. Holdings, their dated changes and the
+ * assets they concern are kept in memory and in the database, like the watchlist; the daily values
+ * are written by [BalanceUpdater].
+ */
+class BalanceRepository(
+  private val holdingDao: HoldingDao,
+  private val balanceDao: BalanceDao,
+  private val writer: DbWriter,
+  private val clock: () -> Long = System::currentTimeMillis,
+  private val zone: () -> ZoneId = ZoneId::systemDefault,
+) {
+  private val _holdings = MutableStateFlow(holdingDao.all().associate { it.assetId to it.quantity })
+
+  /** Amount owned now, by asset id; assets not owned are absent. */
+  val holdings: StateFlow<Map<String, Double>> = _holdings.asStateFlow()
+
+  private val _changes = MutableStateFlow(holdingDao.changes())
+
+  /** Every change to a holding, oldest first. */
+  val changes: StateFlow<List<HoldingChangeRow>> = _changes.asStateFlow()
+
+  private val _heldAssets = MutableStateFlow(holdingDao.heldAssets().associate { it.id to it.toAsset() })
+
+  /** Every asset ever owned, by id, whether or not it is still on the watchlist. */
+  val heldAssets: StateFlow<Map<String, Asset>> = _heldAssets.asStateFlow()
+
+  private val _days = MutableStateFlow(balanceDao.all())
+
+  /** Every recorded day of every holding, oldest first. */
+  val days: StateFlow<List<BalanceDayRow>> = _days.asStateFlow()
+
+  /** Changes not saved yet, by asset and date; a failed save keeps them here for the next one. */
+  private val unsaved = LinkedHashMap<Pair<String, String>, HoldingChangeRow>()
+  private val unsavedAssets = LinkedHashMap<String, HeldAssetRow>()
+
+  /**
+   * The currency the recorded history is in: the balance currency when it was recorded or last
+   * converted. [chosen] when nothing is recorded yet.
+   */
+  fun historyCurrency(chosen: String): String = _days.value.firstOrNull()?.valueCurrency ?: chosen
+
+  /** The balance day by day. Days with a holding whose value is unknown count only what is known. */
+  val history: List<BalancePoint>
+    get() = totals(_days.value)
+
+  fun today(): LocalDate = Instant.ofEpochMilli(clock()).atZone(zone()).toLocalDate()
+
+  /** Records that the user owns [quantity] of [asset] from today on; zero or less means none. */
+  fun setHolding(asset: Asset, quantity: Double) {
+    val amount = quantity.takeIf { it > 0 && it.isFinite() } ?: 0.0
+    synchronized(this) {
+      val pending = unsaved.keys.any { it.first == asset.id }
+      if ((_holdings.value[asset.id] ?: 0.0) == amount && !pending) return
+      val change = HoldingChangeRow(asset.id, today().toString(), amount)
+      _holdings.update { if (amount == 0.0) it - asset.id else it + (asset.id to amount) }
+      // A second change on the same day replaces the first.
+      _changes.update { list -> list.filterNot { it.assetId == asset.id && it.effectiveDate == change.effectiveDate } + change }
+      _heldAssets.update { it + (asset.id to asset) }
+      unsaved[asset.id to change.effectiveDate] = change
+      unsavedAssets[asset.id] = HeldAssetRow.of(asset)
+    }
+    writer.submit(::saveUnsaved)
+  }
+
+  /** Saves every change not saved yet, including ones an earlier failed save left behind. */
+  private fun saveUnsaved() {
+    val (changes, assets) = synchronized(this) { unsaved.toMap() to unsavedAssets.toMap() }
+    if (changes.isEmpty()) return
+    holdingDao.save(assets.values.toList(), changes.values.toList())
+    synchronized(this) {
+      // Only what was saved; a newer change made meanwhile stays for the next save.
+      changes.forEach { (key, change) -> if (unsaved[key] == change) unsaved.remove(key) }
+      assets.forEach { (id, row) -> if (unsavedAssets[id] == row) unsavedAssets.remove(id) }
+    }
+  }
+
+  /** Called by [BalanceUpdater] after writing new days; blocking. */
+  internal fun reloadDays() {
+    _days.value = balanceDao.all()
+  }
+
+  companion object {
+    fun totals(rows: List<BalanceDayRow>): List<BalancePoint> =
+      rows
+        .groupBy { it.date }
+        .map { (date, dayRows) -> BalancePoint(LocalDate.parse(date), dayRows.sumOf { it.value ?: 0.0 }) }
+        .sortedBy { it.date }
+  }
+}

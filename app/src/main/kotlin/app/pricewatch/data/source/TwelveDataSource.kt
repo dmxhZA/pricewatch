@@ -104,12 +104,30 @@ class TwelveDataSource(
   override suspend fun history(asset: Asset, range: ChartRange): List<Candle> {
     val spec = seriesSpec(range)
     val startDate = Instant.ofEpochMilli(clock()).atZone(ZoneOffset.UTC).toLocalDate().minusDays(spec.lookbackDays)
+    val series = timeSeries(asset, spec.interval, startDate) ?: return emptyList()
+    val candles = series.values.mapNotNull { it.toCandle() }.sortedBy { it.timeMillis }
+    if (range != ChartRange.DAY) return candles
+    // A trading day is a calendar day where the exchange is, not in UTC.
+    val exchangeZone =
+      series.meta?.exchangeTimezone?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneOffset.UTC
+    return latestSession(candles, asset.type, exchangeZone)
+  }
+
+  override suspend fun dailyCloses(asset: Asset, from: LocalDate): List<Candle> {
+    val today = Instant.ofEpochMilli(clock()).atZone(ZoneOffset.UTC).toLocalDate()
+    if (from.isAfter(today)) return emptyList()
+    val series = timeSeries(asset, "1day", from) ?: return emptyList()
+    return series.values.mapNotNull { it.toCandle() }.sortedBy { it.timeMillis }
+  }
+
+  /** One `time_series` request, one credit. Null when the provider has no bars for the dates. */
+  private suspend fun timeSeries(asset: Asset, interval: String, startDate: LocalDate): TimeSeriesDto? {
     val root =
       fetch(
         "time_series",
         listOf(
           "symbol" to requestSymbol(asset),
-          "interval" to spec.interval,
+          "interval" to interval,
           "start_date" to startDate.toString(),
           "outputsize" to "5000",
           "order" to "asc",
@@ -119,16 +137,10 @@ class TwelveDataSource(
       )
     errorOf(root)?.let { error ->
       // "No data for these dates" is a normal answer for a quiet range, not a failure.
-      if (error.kind == ErrorKind.NOT_FOUND) return emptyList()
+      if (error.kind == ErrorKind.NOT_FOUND) return null
       throw error
     }
-    val series = decode<TimeSeriesDto>(root)
-    val candles = series.values.mapNotNull { it.toCandle() }.sortedBy { it.timeMillis }
-    if (range != ChartRange.DAY) return candles
-    // A trading day is a calendar day where the exchange is, not in UTC.
-    val exchangeZone =
-      series.meta?.exchangeTimezone?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneOffset.UTC
-    return latestSession(candles, asset.type, exchangeZone)
+    return decode<TimeSeriesDto>(root)
   }
 
   /** Asks the provider how much of the key's allowance is used. Costs one credit. */

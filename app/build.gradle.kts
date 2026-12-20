@@ -132,10 +132,14 @@ dependencies {
   implementation(libs.room.runtime)
   ksp(libs.room.compiler)
 
+  // Background updates of the balance
+  implementation(libs.work.runtime.ktx)
+
   // Tests run on the JVM: plain unit tests, plus screen tests through Robolectric.
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)
+  testImplementation(libs.work.testing)
   testImplementation(libs.androidx.test.core)
   testImplementation(libs.androidx.test.ext.junit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

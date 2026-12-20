@@ -69,7 +69,7 @@ import app.pricewatch.ui.theme.PriceWatchTheme
 fun SearchRoute(onBack: () -> Unit, onSettings: () -> Unit) {
   val container = appContainer()
   val viewModel = viewModel {
-    SearchViewModel(container.repository, container.watchlistStore, container.settingsStore)
+    SearchViewModel(container.repository, container.watchlistStore, container.settingsStore, container.assetRemoval)
   }
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   SearchScreen(

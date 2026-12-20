@@ -56,6 +56,8 @@ fun PriceChart(
   onSelect: (Int?) -> Unit,
   surface: Color,
   modifier: Modifier = Modifier,
+  /** What screen readers announce first; the price chart's own wording by default. */
+  title: String = "Price chart, ${range.label}",
 ) {
   if (candles.size < 2) return
   val colors = MaterialTheme.marketColors
@@ -83,7 +85,7 @@ fun PriceChart(
   Canvas(
     modifier =
       modifier
-        .semantics { contentDescription = describe(candles, range, type) }
+        .semantics { contentDescription = describe(candles, title, type) }
         .pointerInput(pointCount, plotInsetEnd) {
           fun indexAt(x: Float): Int {
             val plotWidth = (size.width - plotInsetEnd).coerceAtLeast(1f)
@@ -180,12 +182,12 @@ fun PriceChart(
   }
 }
 
-private fun describe(candles: List<Candle>, range: ChartRange, type: AssetType?): String {
+private fun describe(candles: List<Candle>, title: String, type: AssetType?): String {
   val first = candles.first().close
   val last = candles.last().close
   val low = candles.minOf { it.close }
   val high = candles.maxOf { it.close }
-  return "Price chart, ${range.label}. From ${Formatters.price(first, type)} to ${Formatters.price(last, type)}, " +
+  return "$title. From ${Formatters.price(first, type)} to ${Formatters.price(last, type)}, " +
     "low ${Formatters.price(low, type)}, high ${Formatters.price(high, type)}."
 }
 
