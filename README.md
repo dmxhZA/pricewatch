@@ -44,6 +44,22 @@ open the article in the browser directly.
 Only the asset's symbol or name is sent. Headlines are kept in memory for 30 minutes, then fetched
 again. Both are unofficial feeds: if one stops working, switch to the other in Settings.
 
+## My balance
+
+The wallet button on the watchlist opens **My balance**: enter how much you own of each asset (any
+decimal amount) to see what it is worth now and how the total has grown.
+
+- The total is shown in one currency chosen under Settings → My balance. Holdings priced in other
+  currencies are converted with the European Central Bank's daily reference rates from
+  [Frankfurter](https://frankfurter.dev) (free, no key).
+- A background job (WorkManager) records each day's balance: once a day by default, or every 12 or
+  6 hours, while the phone is online. It fetches the daily closes since its last run, at most a
+  chosen number of requests at a time (1–10, default 5), so the free sources are not overused.
+  **Update now** runs it right away.
+- History is real: each day is recorded with the amounts held that day, so it starts when you
+  first enter amounts. Holdings, their dated changes and the daily values live in the database.
+- Each run costs one Twelve Data credit per stock, ETF or currency pair you hold; crypto is free.
+
 ## Install
 
 Copy `app/build/outputs/apk/release/app-release.apk` to the phone and open it (Android asks once

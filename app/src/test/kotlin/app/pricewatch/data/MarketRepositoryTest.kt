@@ -65,6 +65,8 @@ class MarketRepositoryTest {
       }
     }
 
+    override suspend fun dailyCloses(asset: Asset, from: java.time.LocalDate): List<Candle> = emptyList()
+
     override suspend fun history(asset: Asset, range: ChartRange): List<Candle> {
       historyRequests++
       return listOf(Candle(now(), price, price, price, price))

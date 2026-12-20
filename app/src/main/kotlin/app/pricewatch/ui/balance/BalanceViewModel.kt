@@ -1,0 +1,173 @@
+package app.pricewatch.ui.balance
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import app.pricewatch.data.MarketRepository
+import app.pricewatch.data.balance.BalancePoint
+import app.pricewatch.data.balance.BalanceRepository
+import app.pricewatch.data.balance.BalanceUpdate
+import app.pricewatch.data.balance.BalanceUpdater
+import app.pricewatch.data.balance.ExchangeRates
+import app.pricewatch.data.model.Asset
+import app.pricewatch.data.model.DataException
+import app.pricewatch.data.model.Quote
+import app.pricewatch.data.store.SettingsStore
+import app.pricewatch.data.store.WatchlistStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Time spans the balance chart offers. */
+enum class BalanceRange(val label: String, val days: Long?) {
+  MONTH("1M", 31),
+  QUARTER("3M", 92),
+  YEAR("1Y", 366),
+  ALL("All", null),
+}
+
+data class BalanceRow(
+  val asset: Asset,
+  /** The amount owned; null when none. */
+  val quantity: Double?,
+  /** What it is worth now in the balance currency; null when the price or exchange rate is unknown. */
+  val value: Double?,
+)
+
+data class BalanceUiState(
+  val currency: String = "USD",
+  val rows: List<BalanceRow> = emptyList(),
+  /** Today's total from current prices; null when nothing is owned or nothing could be priced. */
+  val total: Double? = null,
+  /** Owned assets whose value is unknown right now (no price or no exchange rate yet). */
+  val unpriced: List<Asset> = emptyList(),
+  /** Recorded days within [range], oldest first. */
+  val history: List<BalancePoint> = emptyList(),
+  val range: BalanceRange = BalanceRange.MONTH,
+  val updating: Boolean = false,
+  val lastUpdatedMillis: Long? = null,
+  /** The last update run from this screen, to explain what it could not do. */
+  val lastUpdate: BalanceUpdate? = null,
+  val updateError: Boolean = false,
+)
+
+class BalanceViewModel(
+  private val watchlist: WatchlistStore,
+  private val market: MarketRepository,
+  private val balance: BalanceRepository,
+  private val updater: BalanceUpdater,
+  private val exchangeRates: ExchangeRates,
+  private val settings: SettingsStore,
+) : ViewModel() {
+
+  private val range = MutableStateFlow(BalanceRange.MONTH)
+  /** Units of each currency per one balance currency, latest known; for today's values. */
+  private val latestRates = MutableStateFlow<Map<String, Double>>(emptyMap())
+  private val status = MutableStateFlow(Status(lastUpdatedMillis = settings.balanceUpdatedAtMillis))
+
+  private data class Status(
+    val updating: Boolean = false,
+    val lastUpdatedMillis: Long? = null,
+    val lastUpdate: BalanceUpdate? = null,
+    val error: Boolean = false,
+  )
+
+  val uiState: StateFlow<BalanceUiState> =
+    combine(
+        combine(watchlist.assets, balance.holdings, market.quotes, ::Triple),
+        combine(balance.days, range, ::Pair),
+        latestRates,
+        status,
+        settings.settings,
+      ) { (assets, holdings, quotes), (days, range), rates, status, settings ->
+        val currency = settings.balanceCurrency
+        val rows =
+          assets.map { asset ->
+            val quantity = holdings[asset.id]
+            BalanceRow(asset, quantity, quantity?.let { valueNow(asset, it, quotes[asset.id], currency, rates) })
+          }
+        val owned = rows.filter { it.quantity != null }
+        val history = BalanceRepository.totals(days)
+        val cutoff = range.days?.let { history.lastOrNull()?.date?.minusDays(it) }
+        BalanceUiState(
+          currency = currency,
+          rows = rows,
+          total = owned.mapNotNull { it.value }.takeIf { it.isNotEmpty() }?.sum(),
+          unpriced = owned.filter { it.value == null }.map { it.asset },
+          history = if (cutoff == null) history else history.filter { it.date.isAfter(cutoff) },
+          range = range,
+          updating = status.updating,
+          lastUpdatedMillis = status.lastUpdatedMillis,
+          lastUpdate = status.lastUpdate,
+          updateError = status.error,
+        )
+      }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BalanceUiState())
+
+  init {
+    refreshPrices()
+  }
+
+  fun selectRange(range: BalanceRange) {
+    this.range.value = range
+  }
+
+  /** Saves what the user typed; returns false when it is not a number. Blank means none. */
+  fun setAmount(asset: Asset, text: String): Boolean {
+    val amount = parseAmount(text) ?: return false
+    balance.setHolding(asset.id, amount)
+    viewModelScope.launch { market.refresh(listOf(asset)) }
+    return true
+  }
+
+  /** Records the balance for the days since the last update, now instead of on schedule. */
+  fun updateNow() {
+    if (status.value.updating) return
+    status.update { it.copy(updating = true, error = false) }
+    viewModelScope.launch {
+      try {
+        val update = updater.update()
+        status.update { it.copy(updating = false, lastUpdate = update, lastUpdatedMillis = settings.balanceUpdatedAtMillis) }
+      } catch (e: DataException) {
+        status.update { it.copy(updating = false, error = true) }
+      }
+    }
+    refreshPrices()
+  }
+
+  private fun refreshPrices() {
+    viewModelScope.launch {
+      val held = balance.holdings.value.keys
+      market.refresh(watchlist.assets.value.filter { it.id in held })
+    }
+    viewModelScope.launch {
+      val today = balance.today()
+      try {
+        latestRates.value =
+          exchangeRates.daily(settings.settings.value.balanceCurrency, today.minusDays(10), today).entries.maxByOrNull { it.key }?.value
+            ?: emptyMap()
+      } catch (_: DataException) {
+        // Holdings in other currencies show no value until the rates can be read.
+      }
+    }
+  }
+
+  companion object {
+    /** "0.25", "0,25", " 12 " or "" (none). Null when it is not an amount. */
+    fun parseAmount(text: String): Double? {
+      val trimmed = text.trim().replace(',', '.')
+      if (trimmed.isEmpty()) return 0.0
+      return trimmed.toDoubleOrNull()?.takeIf { it >= 0 && it.isFinite() }
+    }
+
+    private fun valueNow(asset: Asset, quantity: Double, quote: Quote?, currency: String, rates: Map<String, Double>): Double? {
+      val price = quote?.price ?: return null
+      val own = ExchangeRates.normalize(quote.currency ?: asset.currency) ?: currency
+      val perBase = if (own == currency) 1.0 else rates[own] ?: return null
+      return quantity * price / perBase
+    }
+  }
+}

@@ -147,3 +147,35 @@ class SecretRow(@PrimaryKey val name: String, @ColumnInfo(typeAffinity = ColumnI
 /** A one-time import that has finished, so it is never repeated over later changes. */
 @Entity(tableName = "completed_imports")
 data class CompletedImportRow(@PrimaryKey val name: String)
+
+/** How much of an asset the user owns now. A decimal amount: 0.25 BTC, 12 AAPL. */
+@Entity(tableName = "holdings")
+data class HoldingRow(@PrimaryKey @ColumnInfo(name = "asset_id") val assetId: String, val quantity: Double)
+
+/**
+ * A change to a holding, dated: from [effectiveDate] on, the user held [quantity]. The amount held
+ * on any past day is the latest change on or before it.
+ */
+@Entity(tableName = "holding_changes", primaryKeys = ["asset_id", "effective_date"])
+data class HoldingChangeRow(
+  @ColumnInfo(name = "asset_id") val assetId: String,
+  /** ISO date, for example `2026-12-20`, in the phone's time zone. */
+  @ColumnInfo(name = "effective_date") val effectiveDate: String,
+  val quantity: Double,
+)
+
+/**
+ * What one holding was worth at the end of one day. [value] is in the balance currency chosen in
+ * Settings; [close] and [currency] are the asset's own, so values can be recomputed if that choice
+ * changes. Null [value]: no exchange rate was available for [currency].
+ */
+@Entity(tableName = "balance_days", primaryKeys = ["date", "asset_id"])
+data class BalanceDayRow(
+  /** ISO date, for example `2026-12-20`. */
+  val date: String,
+  @ColumnInfo(name = "asset_id") val assetId: String,
+  val quantity: Double,
+  val close: Double,
+  val currency: String,
+  val value: Double?,
+)

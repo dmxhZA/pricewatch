@@ -7,6 +7,7 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import app.pricewatch.ui.balance.BalanceRoute
 import app.pricewatch.ui.detail.DetailRoute
 import app.pricewatch.ui.news.NewsArticleRoute
 import app.pricewatch.ui.search.SearchRoute
@@ -37,8 +38,10 @@ fun MainNavigation() {
             onAdd = { open(Search) },
             onOpen = { asset -> open(Detail(asset.id)) },
             onSettings = { open(AppSettings) },
+            onBalance = { open(Balance) },
           )
         }
+        entry<Balance> { BalanceRoute(onBack = ::back) }
         entry<Search> { SearchRoute(onBack = ::back, onSettings = { open(AppSettings) }) }
         entry<Detail> { key -> DetailRoute(assetId = key.assetId, onBack = ::back, onOpenNews = { open(it) }) }
         entry<NewsArticle> { key -> NewsArticleRoute(article = key, onBack = ::back) }

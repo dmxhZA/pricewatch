@@ -1,5 +1,8 @@
 package app.pricewatch.ui.preview
 
+import app.pricewatch.data.balance.BalancePoint
+import app.pricewatch.ui.balance.BalanceRow
+import app.pricewatch.ui.balance.BalanceUiState
 import app.pricewatch.NewsArticle
 import app.pricewatch.data.model.Asset
 import app.pricewatch.data.model.AssetGroup
@@ -121,6 +124,26 @@ internal object PreviewData {
           "5G modems at its Manassas, Virginia facility, backed by about \$8.5 billion in purchase commitments " +
           "and targeted production starting in 2028.",
       source = "Yahoo Finance",
+    )
+
+  val balance =
+    BalanceUiState(
+      currency = "USD",
+      rows =
+        listOf(
+          BalanceRow(bitcoin, 0.25, 17_812.40),
+          BalanceRow(apple, 12.0, 4_275.24),
+          BalanceRow(sp500, null, null),
+        ),
+      total = 22_087.64,
+      history =
+        (0 until 30).map { i ->
+          BalancePoint(
+            java.time.LocalDate.of(2026, 11, 20).plusDays(i.toLong()),
+            19_500.0 + i * 85.0 + 400 * kotlin.math.sin(i / 3.0),
+          )
+        },
+      lastUpdatedMillis = NOW,
     )
 
   val detail =

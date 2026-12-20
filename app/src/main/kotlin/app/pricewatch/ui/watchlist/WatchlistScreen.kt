@@ -23,6 +23,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBox
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
@@ -91,10 +92,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-fun WatchlistRoute(onAdd: () -> Unit, onOpen: (Asset) -> Unit, onSettings: () -> Unit) {
+fun WatchlistRoute(onAdd: () -> Unit, onOpen: (Asset) -> Unit, onSettings: () -> Unit, onBalance: () -> Unit) {
   val container = appContainer()
   val viewModel = viewModel {
-    WatchlistViewModel(container.watchlistStore, container.repository, container.settingsStore)
+    WatchlistViewModel(container.watchlistStore, container.repository, container.settingsStore, container.balance)
   }
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val snackbarHostState = remember { SnackbarHostState() }
@@ -119,11 +120,12 @@ fun WatchlistRoute(onAdd: () -> Unit, onOpen: (Asset) -> Unit, onSettings: () ->
     onAdd = onAdd,
     onOpen = onOpen,
     onSettings = onSettings,
+    onBalance = onBalance,
     onMove = viewModel::move,
     onMoveSection = viewModel::moveSection,
     onEdit = viewModel::edit,
     onRemove = { asset ->
-      val index = viewModel.remove(asset)
+      val removed = viewModel.remove(asset)
       scope.launch {
         snackbarHostState.currentSnackbarData?.dismiss()
         val result =
@@ -132,7 +134,7 @@ fun WatchlistRoute(onAdd: () -> Unit, onOpen: (Asset) -> Unit, onSettings: () ->
             actionLabel = "Undo",
             duration = SnackbarDuration.Short,
           )
-        if (result == SnackbarResult.ActionPerformed) viewModel.restore(asset, index)
+        if (result == SnackbarResult.ActionPerformed) viewModel.restore(asset, removed)
       }
     },
     snackbarHostState = snackbarHostState,
@@ -153,6 +155,7 @@ fun WatchlistScreen(
   onRemove: (Asset) -> Unit,
   snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
   initiallyEditing: Boolean = false,
+  onBalance: () -> Unit = {},
 ) {
   var editing by rememberSaveable { mutableStateOf(initiallyEditing) }
   var editingId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -183,6 +186,9 @@ fun WatchlistScreen(
           } else {
             if (!isEmpty) {
               IconButton(onClick = { editing = true }) { Icon(Icons.Default.Edit, contentDescription = "Edit watchlist") }
+            }
+            if (!isEmpty) {
+              IconButton(onClick = onBalance) { Icon(Icons.Default.AccountBox, contentDescription = "My balance") }
             }
             IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
           }

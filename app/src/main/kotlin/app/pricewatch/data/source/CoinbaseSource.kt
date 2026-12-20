@@ -11,6 +11,8 @@ import app.pricewatch.data.model.Provider
 import app.pricewatch.data.model.Quote
 import app.pricewatch.data.model.SearchResult
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -80,9 +82,19 @@ class CoinbaseSource(
 
   override suspend fun history(asset: Asset, range: ChartRange): List<Candle> {
     val spec = seriesSpec(range)
-    val stepMillis = spec.granularitySeconds * 1000L
     val end = clock()
-    val start = end - spec.spanMillis
+    return candles(asset, spec.granularitySeconds, start = end - spec.spanMillis, end = end)
+  }
+
+  override suspend fun dailyCloses(asset: Asset, from: LocalDate): List<Candle> {
+    val start = from.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    val end = clock()
+    return if (start >= end) emptyList() else candles(asset, DAY_SECONDS, start, end)
+  }
+
+  /** Candles of [granularitySeconds] between [start] and [end], oldest first. */
+  private suspend fun candles(asset: Asset, granularitySeconds: Int, start: Long, end: Long): List<Candle> {
+    val stepMillis = granularitySeconds * 1000L
     val byTime = sortedMapOf<Long, Candle>()
     // The API caps a response at about 300 candles, so long ranges are fetched in pages.
     var pageEnd = end
@@ -93,7 +105,7 @@ class CoinbaseSource(
           get(
             "products/${asset.symbol}/candles",
             listOf(
-              "granularity" to spec.granularitySeconds.toString(),
+              "granularity" to granularitySeconds.toString(),
               "start" to Instant.ofEpochMilli(pageStart).toString(),
               "end" to Instant.ofEpochMilli(pageEnd).toString(),
             ),
@@ -260,6 +272,7 @@ class CoinbaseSource(
 
     private const val MAX_PARALLEL_REQUESTS = 4
     private const val MAX_CANDLES_PER_REQUEST = 290
+    private const val DAY_SECONDS = 86_400
     private const val MAX_RESULTS = 40
     private const val DAY_MILLIS = 24 * 60 * 60 * 1000L
     private const val CATALOG_TTL_MILLIS = 12 * 60 * 60 * 1000L

@@ -14,6 +14,9 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object AppSettings : NavKey
 
+/** What the user owns and how its value has grown. */
+@Serializable data object Balance : NavKey
+
 /** One news story's overview: what the feed says about it, with a link to the full article. */
 @Serializable
 data class NewsArticle(

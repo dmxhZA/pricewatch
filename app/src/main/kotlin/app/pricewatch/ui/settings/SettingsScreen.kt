@@ -39,6 +39,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.remember
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
@@ -71,6 +75,9 @@ fun SettingsRoute(onBack: () -> Unit) {
     onCheckKey = viewModel::checkKey,
     onAutoRefreshChange = viewModel::setAutoRefreshSeconds,
     onNewsSourceChange = viewModel::setNewsSource,
+    onBalanceCurrencyChange = viewModel::setBalanceCurrency,
+    onBalanceUpdateHoursChange = viewModel::setBalanceUpdateHours,
+    onBalanceParallelismChange = viewModel::setBalanceParallelism,
     onGetKey = {
       try {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(TwelveDataSource.SIGN_UP_URL)))
@@ -92,6 +99,9 @@ fun SettingsScreen(
   onNewsSourceChange: (NewsSource) -> Unit,
   onGetKey: () -> Unit,
   onBack: () -> Unit,
+  onBalanceCurrencyChange: (String) -> Unit = {},
+  onBalanceUpdateHoursChange: (Int) -> Unit = {},
+  onBalanceParallelismChange: (Int) -> Unit = {},
 ) {
   Scaffold(
     topBar = {
@@ -153,16 +163,80 @@ fun SettingsScreen(
       }
 
       HorizontalDivider(Modifier.padding(top = 16.dp))
+      SectionTitle("My balance")
+      BalanceSettings(state.settings, onBalanceCurrencyChange, onBalanceUpdateHoursChange, onBalanceParallelismChange)
+
+      HorizontalDivider(Modifier.padding(top = 16.dp))
       SectionTitle("About the data")
       Paragraph(
         "Crypto prices come from Coinbase's public market data and need no setup. Everything else comes from " +
           "Twelve Data using your own free key."
       )
       Paragraph(
-        "Your watchlist, settings and API key are stored only on this device. The app talks to those two " +
-          "services and, for headlines, to the news source you chose. It sends only the asset's name or symbol."
+        "Your watchlist, holdings, settings and API key are stored only on this device. The app talks to those " +
+          "two services, to the news source you chose, and to Frankfurter for exchange rates. It sends only " +
+          "asset names or symbols and currency codes, never your amounts."
       )
       Paragraph("Prices can be delayed and are for information only, not for trading decisions.")
+    }
+  }
+}
+
+@Composable
+private fun BalanceSettings(
+  settings: Settings,
+  onCurrencyChange: (String) -> Unit,
+  onUpdateHoursChange: (Int) -> Unit,
+  onParallelismChange: (Int) -> Unit,
+) {
+  Paragraph("The currency your balance is shown in. Holdings in other currencies are converted with the European Central Bank's daily rates.")
+  var choosing by remember { mutableStateOf(false) }
+  Box(Modifier.padding(horizontal = 16.dp)) {
+    OutlinedButton(onClick = { choosing = true }) { Text("Currency: ${settings.balanceCurrency}") }
+    DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+      Settings.BALANCE_CURRENCIES.forEach { code ->
+        DropdownMenuItem(
+          text = { Text(code) },
+          onClick = {
+            choosing = false
+            onCurrencyChange(code)
+          },
+        )
+      }
+    }
+  }
+
+  Paragraph("How often the balance's history is recorded in the background, while the phone is online.")
+  Column(Modifier.selectableGroup()) {
+    Settings.BALANCE_UPDATE_CHOICES.forEach { hours ->
+      val selected = hours == settings.balanceUpdateHours
+      Row(
+        modifier =
+          Modifier.fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = { onUpdateHoursChange(hours) })
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        RadioButton(selected = selected, onClick = null)
+        Text(if (hours == 24) "Once a day" else "Every $hours hours", modifier = Modifier.padding(start = 16.dp))
+      }
+    }
+  }
+
+  Paragraph("Price requests at the same time during an update. Fewer is gentler on the free data sources.")
+  Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    val range = Settings.BALANCE_PARALLELISM_RANGE
+    OutlinedButton(onClick = { onParallelismChange(settings.balanceParallelism - 1) }, enabled = settings.balanceParallelism > range.first) {
+      Text("−")
+    }
+    Text(
+      "${settings.balanceParallelism} at a time",
+      style = MaterialTheme.typography.bodyLarge,
+      modifier = Modifier.padding(horizontal = 16.dp),
+    )
+    OutlinedButton(onClick = { onParallelismChange(settings.balanceParallelism + 1) }, enabled = settings.balanceParallelism < range.last) {
+      Text("+")
     }
   }
 }
@@ -267,7 +341,7 @@ private fun Paragraph(text: String, isError: Boolean = false) {
   )
 }
 
-@Preview(showBackground = true, heightDp = 1000)
+@Preview(showBackground = true, heightDp = 1900)
 @Composable
 private fun SettingsPreview() {
   PriceWatchTheme {

@@ -3,6 +3,7 @@ package app.pricewatch.ui.watchlist
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.pricewatch.data.MarketRepository
+import app.pricewatch.data.balance.BalanceRepository
 import app.pricewatch.data.model.Asset
 import app.pricewatch.data.model.AssetGroup
 import app.pricewatch.data.model.ErrorKind
@@ -59,6 +60,7 @@ class WatchlistViewModel(
   private val watchlist: WatchlistStore,
   private val repository: MarketRepository,
   private val settings: SettingsStore,
+  private val balance: BalanceRepository,
 ) : ViewModel() {
 
   private val userRefreshes = MutableStateFlow(0)
@@ -129,14 +131,22 @@ class WatchlistViewModel(
     watchlist.setGroup(asset.id, group)
   }
 
-  /** Removes [asset] and returns where it was, so the removal can be undone with [restore]. */
-  fun remove(asset: Asset): Int {
+  /** What [remove] took away, so that [restore] can put it back. */
+  data class Removed(val index: Int, val amount: Double?)
+
+  /** Removes [asset], and what the user owns of it from today on. */
+  fun remove(asset: Asset): Removed {
     val index = watchlist.assets.value.indexOfFirst { it.id == asset.id }
+    val amount = balance.holdings.value[asset.id]
     watchlist.remove(asset.id)
-    return index
+    if (amount != null) balance.setHolding(asset.id, 0.0)
+    return Removed(index, amount)
   }
 
-  fun restore(asset: Asset, index: Int) = watchlist.add(asset, index.coerceAtLeast(0))
+  fun restore(asset: Asset, removed: Removed) {
+    watchlist.add(asset, removed.index.coerceAtLeast(0))
+    removed.amount?.let { balance.setHolding(asset.id, it) }
+  }
 
   private fun rowsOf(
     assets: List<Asset>,
