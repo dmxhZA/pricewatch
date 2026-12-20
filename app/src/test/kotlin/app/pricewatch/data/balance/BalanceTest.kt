@@ -463,12 +463,19 @@ class BalanceTest {
     assertEquals(setOf("EUR"), first.missingRates)
     assertNull(f.value("2026-12-03", sap))
 
-    rates = """{"rates":{"2026-12-03":{"EUR":0.8},"2026-12-04":{"EUR":0.8}}}"""
+    // Dec 4 is recorded while EUR is still missing, so Dec 3 is no longer the last recorded day.
     f.today = day("2026-12-04")
+    f.updater.update()
+    assertNull(f.value("2026-12-04", sap))
+
+    rates = """{"rates":{"2026-12-03":{"EUR":0.8},"2026-12-04":{"EUR":0.8},"2026-12-05":{"EUR":0.8}}}"""
+    f.stocks.bars[sap.symbol] = listOf(bar("2026-12-03", 200.0), bar("2026-12-04", 200.0), bar("2026-12-05", 200.0))
+    f.today = day("2026-12-05")
     f.updater.update()
 
     assertEquals("Dec 3 is tried again", 250.0, f.value("2026-12-03", sap)!!, 0.001)
     assertEquals(250.0, f.value("2026-12-04", sap)!!, 0.001)
+    assertEquals(250.0, f.value("2026-12-05", sap)!!, 0.001)
   }
 
   @Test
@@ -496,7 +503,7 @@ class BalanceTest {
   }
 
   @Test
-  fun `an answer that starts after a recorded day keeps that day's value`() = runTest {
+  fun `an answer that starts after a recorded day keeps that day and is retried`() = runTest {
     val f = Fixture(this, today = "2026-12-03")
     f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0))
     f.balance.setHolding(Assets.bitcoin, 1.0)
@@ -505,8 +512,60 @@ class BalanceTest {
 
     f.today = day("2026-12-04")
     f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-04", 120.0))
+    val partial = f.updater.update()
+    assertEquals(listOf(Assets.bitcoin), partial.failed)
+    assertEquals(mapOf("2026-12-03" to 100.0), f.totals())
+
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0), bar("2026-12-04", 120.0))
+    f.updater.update()
+    assertEquals(mapOf("2026-12-03" to 100.0, "2026-12-04" to 120.0), f.totals())
+  }
+
+  @Test
+  fun `an answer that starts after a day with a changed amount retries that day`() = runTest {
+    val f = Fixture(this, today = "2026-12-03")
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0))
+    f.balance.setHolding(Assets.bitcoin, 1.0)
+    runCurrent()
     f.updater.update()
 
-    assertEquals(mapOf("2026-12-03" to 100.0, "2026-12-04" to 120.0), f.totals())
+    // Bought more the same day, and the next answer only has Dec 4.
+    f.balance.setHolding(Assets.bitcoin, 2.0)
+    runCurrent()
+    f.today = day("2026-12-04")
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-04", 120.0))
+    val partial = f.updater.update()
+    assertEquals(listOf(Assets.bitcoin), partial.failed)
+    assertEquals("kept until a full answer", 100.0, f.value("2026-12-03", Assets.bitcoin)!!, 0.0)
+
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0), bar("2026-12-04", 120.0))
+    f.updater.update()
+
+    assertEquals(mapOf("2026-12-03" to 200.0, "2026-12-04" to 240.0), f.totals())
+  }
+
+  @Test
+  fun `a conversion whose answer lacks a rate keeps the old values and currency`() = runTest {
+    var rates = """{"rates":{"2026-12-03":{"GBP":0.5}}}""" // EUR to USD missing
+    val f = Fixture(this, today = "2026-12-03", rates = FakeHttp { ok(rates) })
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0))
+    f.balance.setHolding(Assets.bitcoin, 1.0)
+    runCurrent()
+    f.updater.update()
+
+    f.settings = f.settings.copy(balanceCurrency = "EUR")
+    try {
+      f.updater.convert()
+      fail("expected the conversion to wait for the rate")
+    } catch (_: DataException) {
+      // kept as it was
+    }
+    assertEquals("USD", f.historyCurrency)
+    assertEquals(mapOf("2026-12-03" to 100.0), f.totals())
+
+    rates = """{"rates":{"2026-12-03":{"USD":2.0}}}"""
+    f.updater.convert()
+    assertEquals("EUR", f.historyCurrency)
+    assertEquals(mapOf("2026-12-03" to 50.0), f.totals())
   }
 }

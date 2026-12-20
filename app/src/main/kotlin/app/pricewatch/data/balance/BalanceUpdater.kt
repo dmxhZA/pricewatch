@@ -99,15 +99,26 @@ class BalanceUpdater(
         // An empty answer values nothing; it must not replace what was recorded.
         val fetched = results.mapNotNull { (asset, result) -> result.getOrNull()?.takeIf { it.isNotEmpty() }?.let { asset to it } }
         val failed = toPrice.filter { asset -> fetched.none { it.first == asset } }.toMutableList()
+        // An answer that starts after a day which had a price before is incomplete: keep what is
+        // recorded and try again, rather than turning that day unknown.
+        val partial =
+          fetched.filter { (asset, candles) ->
+            val firstBar = candles.minOf { dateOf(it.timeMillis) }
+            days.any { day ->
+              day.isBefore(firstBar) && held.on(asset.id, day) > 0.0 && (recordedRows[day.toString() to asset.id]?.close ?: 0.0) > 0.0
+            }
+          }
+        failed += partial.map { it.first }
+        val usable = fetched - partial.toSet()
 
         val base = balance.historyCurrency(settings().balanceCurrency)
         fun foreign(asset: Asset) = (ExchangeRates.normalize(asset.currency) ?: base) != base
         val ratesByDay =
-          if (fetched.none { foreign(it.first) }) Result.success(emptyMap())
+          if (usable.none { foreign(it.first) }) Result.success(emptyMap())
           else runCatchingData { rates.daily(base, fetchFrom, today) }
         // Without rates, holdings in other currencies keep what was recorded and are retried next time.
-        val priced = if (ratesByDay.isSuccess) fetched else fetched.filterNot { foreign(it.first) }
-        if (ratesByDay.isFailure) failed += fetched.filter { foreign(it.first) }.map { it.first }
+        val priced = if (ratesByDay.isSuccess) usable else usable.filterNot { foreign(it.first) }
+        if (ratesByDay.isFailure) failed += usable.filter { foreign(it.first) }.map { it.first }
 
         val valued =
           valueDays(
@@ -117,7 +128,6 @@ class BalanceUpdater(
             owned,
             base,
             ratesByDay.getOrDefault(emptyMap()),
-            recorded = recordedRows,
           )
         val written = (priced.map { it.first } + zeroOnly).map { it.id }
         // Assets whose prices failed still get their days after a sale set to zero; their other
@@ -157,16 +167,21 @@ class BalanceUpdater(
         if (rows.all { it.currency == base || it.quantity == 0.0 }) emptyMap()
         else rates.daily(base, first.minusDays(LOOKBACK_DAYS), balance.today())
       val rateDays = ratesByDay.keys.sorted()
+      fun rateOn(day: LocalDate, currency: String): Double? =
+        (rateDays.lastOrNull { !it.isAfter(day) } ?: rateDays.firstOrNull())?.let { ratesByDay[it]?.get(currency) }
+      // All or nothing: with a rate missing, the history keeps its values and currency, and the
+      // conversion is tried again later.
+      val missing =
+        rows.filter { it.quantity != 0.0 && it.close != 0.0 && it.currency != base }
+          .mapNotNullTo(HashSet()) { row -> row.currency.takeIf { rateOn(LocalDate.parse(row.date), it) == null } }
+      if (missing.isNotEmpty()) throw DataException(ErrorKind.SERVER, "No exchange rate for ${missing.joinToString()} into $base")
       val converted =
         rows.map { row ->
           when {
             row.quantity == 0.0 -> row.copy(value = 0.0, valueCurrency = base)
             row.close == 0.0 && row.value == null -> row.copy(valueCurrency = base) // no price that day: still unknown
             else -> {
-              val day = LocalDate.parse(row.date)
-              val perBase =
-                if (row.currency == base) 1.0
-                else (rateDays.lastOrNull { !it.isAfter(day) } ?: rateDays.firstOrNull())?.let { ratesByDay[it]?.get(row.currency) }
+              val perBase = if (row.currency == base) 1.0 else rateOn(LocalDate.parse(row.date), row.currency)
               row.copy(value = perBase?.let { row.quantity * row.close / it }, valueCurrency = base)
             }
           }
@@ -224,8 +239,6 @@ class BalanceUpdater(
       since: Map<String, LocalDate> = emptyMap(),
       base: String,
       rates: Map<LocalDate, Map<String, Double>>,
-      /** What is recorded already, by date and asset id: kept when an answer lacks the day's price. */
-      recorded: Map<Pair<String, String>, BalanceDayRow> = emptyMap(),
     ): Valued {
       val rateDays = rates.keys.sorted()
       val missing = mutableSetOf<String>()
@@ -243,10 +256,9 @@ class BalanceUpdater(
           }
           val close = bars.lastOrNull { !it.first.isAfter(day) }?.second
           if (close == null) {
-            // The answer starts after this day. A value recorded before stays; otherwise the day
-            // is before the asset's first price and stays unknown.
-            rows += recorded[day.toString() to asset.id]?.takeIf { it.value != null && it.quantity == quantity }
-              ?: BalanceDayRow(day.toString(), asset.id, quantity, 0.0, currency, null, base)
+            // Before the asset's first price: unknown for good. (A day that had a price before
+            // never gets here; see the check for partial answers in update.)
+            rows += BalanceDayRow(day.toString(), asset.id, quantity, 0.0, currency, null, base)
             continue
           }
           val perBase =
