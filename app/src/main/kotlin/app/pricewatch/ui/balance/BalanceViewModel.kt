@@ -85,8 +85,8 @@ class BalanceViewModel(
         combine(balance.days, range, ::Pair),
         latestRates,
         combine(status, settings.balanceUpdatedAt, ::Pair),
-        combine(settings.settings, settings.balanceHistoryCurrencies, ::Pair),
-      ) { (assets, holdings, quotes), (days, range), rates, (status, updatedAt), (settings, historyCurrency) ->
+        settings.settings,
+      ) { (assets, holdings, quotes), (days, range), rates, (status, updatedAt), settings ->
         val currency = settings.balanceCurrency
         val rows =
           assets.map { asset ->
@@ -103,7 +103,8 @@ class BalanceViewModel(
           unpriced = owned.filter { it.value == null }.map { it.asset },
           history = if (cutoff == null) history else history.filter { it.date.isAfter(cutoff) },
           recordedDays = history.size,
-          historyCurrency = historyCurrency,
+          // The history keeps its currency until a change of currency has been converted.
+          historyCurrency = days.firstOrNull()?.valueCurrency ?: currency,
           hasHoldings = holdings.isNotEmpty(),
           range = range,
           updating = status.updating,

@@ -54,6 +54,12 @@ class BalanceRepository(
   private val unsaved = LinkedHashMap<Pair<String, String>, HoldingChangeRow>()
   private val unsavedAssets = LinkedHashMap<String, HeldAssetRow>()
 
+  /**
+   * The currency the recorded history is in: the balance currency when it was recorded or last
+   * converted. [chosen] when nothing is recorded yet.
+   */
+  fun historyCurrency(chosen: String): String = _days.value.firstOrNull()?.valueCurrency ?: chosen
+
   /** The balance day by day. Days with a holding whose value is unknown count only what is known. */
   val history: List<BalancePoint>
     get() = totals(_days.value)

@@ -112,8 +112,6 @@ class AppContainer(
       sources = listOf(twelveData, coinbase),
       rates = exchangeRates,
       settings = { settingsStore.settings.value },
-      historyCurrency = { settingsStore.balanceHistoryCurrency },
-      onConverted = settingsStore::setBalanceHistoryCurrency,
       onUpdated = settingsStore::setBalanceUpdatedAt,
       ioDispatcher = ioDispatcher,
       clock = clock,

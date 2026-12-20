@@ -61,11 +61,7 @@ data class DevicePreferences(
   val balanceParallelism: Int = Settings.DEFAULT_BALANCE_PARALLELISM,
   /** When the balance was last updated, in epoch millis; null before the first update. */
   val balanceUpdatedAtMillis: Long? = null,
-  /**
-   * The currency the recorded history is in. It differs from [balanceCurrency] only until a change
-   * of currency has been converted; null means the same as [balanceCurrency].
-   */
-  val balanceHistoryCurrency: String? = null,
+
   /**
    * The API key as version 1.1 stored it, in the clear. It is only here until it is settled (see
    * [ApiKeyStore]) and removed from the file; until then, other changes to the file must keep it.
@@ -140,8 +136,7 @@ class SettingsStore(
 
   fun setBalanceCurrency(currency: String) {
     _settings.update { it.copy(balanceCurrency = currency) }
-    // The history stays in its currency until it has been converted.
-    preferences.update { it.copy(balanceCurrency = currency, balanceHistoryCurrency = it.balanceHistoryCurrency ?: it.balanceCurrency) }
+    preferences.update { it.copy(balanceCurrency = currency) }
   }
 
   fun setBalanceUpdateHours(hours: Int) {
@@ -163,15 +158,6 @@ class SettingsStore(
   val balanceUpdatedAt: Flow<Long?> = preferences.value.map { it.balanceUpdatedAtMillis }.distinctUntilChanged()
 
   fun setBalanceUpdatedAt(millis: Long) = preferences.update { it.copy(balanceUpdatedAtMillis = millis) }
-
-  /** The currency the recorded balance history is in; see [DevicePreferences.balanceHistoryCurrency]. */
-  val balanceHistoryCurrency: String
-    get() = preferences.value.value.let { it.balanceHistoryCurrency ?: it.balanceCurrency }
-
-  val balanceHistoryCurrencies: Flow<String> =
-    preferences.value.map { it.balanceHistoryCurrency ?: it.balanceCurrency }.distinctUntilChanged()
-
-  fun setBalanceHistoryCurrency(currency: String) = preferences.update { it.copy(balanceHistoryCurrency = currency) }
 
   fun setNewsSource(source: NewsSource) {
     _settings.update { it.copy(newsSource = source) }

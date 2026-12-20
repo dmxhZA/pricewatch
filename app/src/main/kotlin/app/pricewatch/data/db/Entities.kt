@@ -165,9 +165,13 @@ data class HoldingChangeRow(
 )
 
 /**
- * What one holding was worth at the end of one day. [value] is in the balance currency chosen in
- * Settings; [close] and [currency] are the asset's own, so values can be recomputed if that choice
- * changes. Null [value]: no exchange rate was available for [currency].
+ * What one holding was worth at the end of one day. [value] is in [valueCurrency], the balance
+ * currency when it was recorded or last converted; [close] and [currency] are the asset's own, so
+ * values can be recomputed when that choice changes. Keeping the currency on the row means values
+ * and their currency are always saved together.
+ *
+ * Null [value]: unknown. With a [close] of 0 there was no price for the day (before the asset's
+ * first bar); otherwise there was no exchange rate yet, and the day is tried again.
  */
 @Entity(tableName = "balance_days", primaryKeys = ["date", "asset_id"])
 data class BalanceDayRow(
@@ -178,7 +182,12 @@ data class BalanceDayRow(
   val close: Double,
   val currency: String,
   val value: Double?,
-)
+  @ColumnInfo(name = "value_currency") val valueCurrency: String,
+) {
+  /** Recorded for good: valued, owned none, or no price to be had. A missing rate is retried. */
+  val complete: Boolean
+    get() = value != null || close == 0.0
+}
 
 /**
  * An asset the user has owned at some point. Kept apart from the watchlist so that days on which

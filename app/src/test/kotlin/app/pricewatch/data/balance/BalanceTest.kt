@@ -96,7 +96,6 @@ class BalanceTest {
   ) {
     var today = day(today)
     var settings = settings
-    var historyCurrency = settings.balanceCurrency
     val db: PriceDatabase = openDatabase(folder.root)
     val stocks = DailySource(Provider.TWELVE_DATA)
     val crypto = DailySource(Provider.COINBASE)
@@ -113,13 +112,16 @@ class BalanceTest {
         listOf(stocks, crypto),
         ExchangeRates(http),
         settings = { this.settings },
-        historyCurrency = { historyCurrency },
-        onConverted = { historyCurrency = it },
         onUpdated = { updatedAt = it },
         ioDispatcher = io,
       )
 
     fun totals() = balance.history.associate { it.date.toString() to it.total }
+
+    val historyCurrency: String
+      get() = balance.historyCurrency(settings.balanceCurrency)
+
+    fun value(date: String, asset: Asset) = balance.days.value.single { it.date == date && it.assetId == asset.id }.value
 
     /** The repository as the app would load it after a restart. */
     fun reopened() = BalanceRepository(openDatabase(folder.root).holdings(), openDatabase(folder.root).balance(), writer, clock, { ZoneOffset.UTC })
@@ -447,5 +449,64 @@ class BalanceTest {
       assertEquals(ErrorKind.SERVER, e.kind)
     }
     assertNull(f.updatedAt)
+  }
+
+  @Test
+  fun `a day recorded without an exchange rate is valued once the rate arrives`() = runTest {
+    var rates = """{"rates":{"2026-12-03":{"GBP":0.8}}}""" // no EUR yet
+    val f = Fixture(this, today = "2026-12-03", rates = FakeHttp { ok(rates) })
+    val sap = Asset(Provider.TWELVE_DATA, "SAP", "SAP SE", AssetType.STOCK, "XETR", "EUR")
+    f.stocks.bars[sap.symbol] = listOf(bar("2026-12-03", 200.0), bar("2026-12-04", 200.0))
+    f.balance.setHolding(sap, 1.0)
+    runCurrent()
+    val first = f.updater.update()
+    assertEquals(setOf("EUR"), first.missingRates)
+    assertNull(f.value("2026-12-03", sap))
+
+    rates = """{"rates":{"2026-12-03":{"EUR":0.8},"2026-12-04":{"EUR":0.8}}}"""
+    f.today = day("2026-12-04")
+    f.updater.update()
+
+    assertEquals("Dec 3 is tried again", 250.0, f.value("2026-12-03", sap)!!, 0.001)
+    assertEquals(250.0, f.value("2026-12-04", sap)!!, 0.001)
+  }
+
+  @Test
+  fun `a sold asset whose prices fail still drops to zero from the sale`() = runTest {
+    val f = Fixture(this, today = "2026-12-03")
+    f.crypto.bars[Assets.ether.symbol] = listOf(bar("2026-12-03", 10.0), bar("2026-12-04", 10.0))
+    f.balance.setHolding(Assets.bitcoin, 1.0)
+    f.balance.setHolding(Assets.ether, 1.0)
+    runCurrent()
+    // Bitcoin keeps failing, so updates keep starting from Dec 3.
+    f.crypto.failing += Assets.bitcoin.symbol
+    f.updater.update()
+    f.today = day("2026-12-04")
+    f.updater.update()
+    assertEquals(10.0, f.value("2026-12-04", Assets.ether)!!, 0.0)
+
+    // Ether is sold on Dec 4, and its prices fail too this time.
+    f.balance.setHolding(Assets.ether, 0.0)
+    runCurrent()
+    f.crypto.failing += Assets.ether.symbol
+    f.updater.update()
+
+    assertEquals("kept for the retry", 10.0, f.value("2026-12-03", Assets.ether)!!, 0.0)
+    assertEquals("sold", 0.0, f.value("2026-12-04", Assets.ether)!!, 0.0)
+  }
+
+  @Test
+  fun `an answer that starts after a recorded day keeps that day's value`() = runTest {
+    val f = Fixture(this, today = "2026-12-03")
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0))
+    f.balance.setHolding(Assets.bitcoin, 1.0)
+    runCurrent()
+    f.updater.update()
+
+    f.today = day("2026-12-04")
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-04", 120.0))
+    f.updater.update()
+
+    assertEquals(mapOf("2026-12-03" to 100.0, "2026-12-04" to 120.0), f.totals())
   }
 }

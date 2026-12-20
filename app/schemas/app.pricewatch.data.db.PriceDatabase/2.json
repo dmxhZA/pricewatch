@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 2,
-    "identityHash": "82bb467759f514c243bb1b543452aa15",
+    "identityHash": "20923e6b84f0345fcf16c8912d5d06bf",
     "entities": [
       {
         "tableName": "assets",
@@ -362,7 +362,7 @@
       },
       {
         "tableName": "balance_days",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`date` TEXT NOT NULL, `asset_id` TEXT NOT NULL, `quantity` REAL NOT NULL, `close` REAL NOT NULL, `currency` TEXT NOT NULL, `value` REAL, PRIMARY KEY(`date`, `asset_id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`date` TEXT NOT NULL, `asset_id` TEXT NOT NULL, `quantity` REAL NOT NULL, `close` REAL NOT NULL, `currency` TEXT NOT NULL, `value` REAL, `value_currency` TEXT NOT NULL, PRIMARY KEY(`date`, `asset_id`))",
         "fields": [
           {
             "fieldPath": "date",
@@ -398,6 +398,12 @@
             "fieldPath": "value",
             "columnName": "value",
             "affinity": "REAL"
+          },
+          {
+            "fieldPath": "valueCurrency",
+            "columnName": "value_currency",
+            "affinity": "TEXT",
+            "notNull": true
           }
         ],
         "primaryKey": {
@@ -463,7 +469,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '82bb467759f514c243bb1b543452aa15')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '20923e6b84f0345fcf16c8912d5d06bf')"
     ]
   }
 }
