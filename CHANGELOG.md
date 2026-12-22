@@ -3,16 +3,31 @@
 What changed in each PriceWatch release, newest first. Releases are installed from the APK built
 on this machine; see the release-local-apk skill.
 
-## Unreleased
+## 1.5 (versionCode 6)
 
-- **Two tabs along the bottom:** Watchlist and Portfolio (formerly My balance), equal and always
-  one tap away. Settings stay in the top-right corner. Adding and editing belong to the Watchlist
-  tab, and edit mode hides the tabs while it is on.
-- **About:** a new page in Settings with the version, the data sources, when prices and the
-  portfolio history were last updated, and the privacy notes.
-- The "Updated …" times are gone from the Watchlist and Portfolio screens; they are on About now.
+### New look: two tabs along the bottom
+- **Watchlist** and **Portfolio** (formerly My balance) are now equal tabs at the bottom of the
+  screen, always one tap away. Each keeps its place when you switch.
+- **Settings** stay in the top-right corner on both tabs.
+- **Edit** and the **+** button belong to the Watchlist tab. Edit mode hides the tabs while it is on.
 
-## 1.4 (versionCode 5)
+### About page
+A new page under **Settings → About PriceWatch** with:
+- the version
+- when prices and the portfolio history were last updated, and how often it updates in the background
+- where the data comes from, with links
+- the privacy notes and the disclaimer
+
+The "Updated …" times are gone from the Watchlist and Portfolio screens; they are on About now.
+
+### Fixes
+- After changing the currency in Settings, Portfolio shows values in the new currency right away.
+- An amount field no longer shows an old amount after the asset was removed and added again.
+
+### Upgrading
+Install over 1.4: everything stays as it is.
+
+## 1.4 (versionCode 5), 2026-12-20
 
 ### New: My balance
 Track what your holdings are worth over time. Open it with the new button on the watchlist.
