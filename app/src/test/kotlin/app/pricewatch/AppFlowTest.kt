@@ -23,6 +23,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.pricewatch.data.model.AssetGroup
 import app.pricewatch.data.source.HttpResponse
 import android.content.Intent
+import app.pricewatch.data.balance.ExchangeRates
 import app.pricewatch.data.news.GoogleNews
 import app.pricewatch.data.news.YahooNews
 import app.pricewatch.testing.FakeCipher
@@ -66,6 +67,11 @@ private fun recordedBackend(request: Request): HttpResponse =
         request.path.endsWith("/stats") -> ok(fixture("cb_stats.json"))
         request.path.endsWith("/candles") -> ok(fixture("cb_candles.json"))
         else -> HttpResponse(404, fixture("cb_bad.json"))
+      }
+    request.url.startsWith(ExchangeRates.URL) ->
+      when (request.query["base"]) {
+        "EUR" -> ok("""{"base":"EUR","rates":{"2026-12-18":{"USD":1.25}}}""")
+        else -> ok("""{"base":"USD","rates":{"2026-12-18":{"EUR":0.8}}}""")
       }
     request.url == YahooNews.URL -> ok(fixture("yahoo_news_aapl.xml"))
     request.url == GoogleNews.URL -> ok(fixture("google_news_apple.xml"))
@@ -402,6 +408,50 @@ class AppFlowTest {
     compose.onNode(hasText("Portfolio") and isSelectable()).assertDoesNotExist()
     compose.onNodeWithContentDescription("Done editing").performClick()
     compose.onNode(hasText("Portfolio") and isSelectable()).assertExists()
+  }
+
+  @Test
+  fun `the portfolio follows a change of currency made while it stays open`() {
+    addEtherFromSearch()
+    waitForText("68,161.53")
+    openTab("Portfolio")
+    compose.onNode(hasSetTextAction()).performTextInput("2.5")
+    waitForText("170,403.83")
+
+    compose.onNodeWithContentDescription("Settings").performClick()
+    compose.onNodeWithText("Currency: USD").performScrollTo().performClick()
+    compose.onNodeWithText("EUR").performClick()
+    pressBack()
+
+    // 2.5 × 68,161.53 USD at 1.25 USD per EUR, labelled EUR; never the dollar amount as euros.
+    waitForText("136,323.06")
+    compose.onNodeWithText(" EUR").assertExists()
+    assertTrue(!exists("170,403.83"))
+  }
+
+  @Test
+  fun `an amount field forgets a holding that ended while it was away`() {
+    addEtherFromSearch()
+    waitForText("68,161.53")
+    openTab("Portfolio")
+    compose.onNode(hasSetTextAction()).performTextInput("2.5")
+    waitFor("the holding") { app.container.balance.holdings.value.isNotEmpty() }
+
+    // Removed and added again on the watchlist, without Undo.
+    openTab("Watchlist")
+    compose.onNodeWithContentDescription("Edit watchlist").performClick()
+    compose.onNodeWithContentDescription("Remove ETH-USD").performClick()
+    waitFor("the list to empty") { app.container.watchlistStore.assets.value.isEmpty() }
+    compose.onNodeWithContentDescription("Settings").performClick()
+    compose.onNodeWithText("About PriceWatch").performScrollTo().performClick()
+    waitForText("Not downloaded yet")
+    pressBack()
+    pressBack()
+    addEtherFromSearch()
+
+    openTab("Portfolio")
+    waitForText("Enter how much you own of each asset below to see your balance.")
+    assertTrue("the old 2.5 is gone", !exists("2.5"))
   }
 
   @Test

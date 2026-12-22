@@ -27,6 +27,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -221,6 +222,16 @@ private fun AmountRow(row: BalanceRow, currency: String, onAmountChange: (app.pr
   // The field owns its text so typing "0." or "0,2" is never rewritten.
   var text by rememberSaveable(row.asset.id) { mutableStateOf(row.quantity?.let(::plain).orEmpty()) }
   var invalid by rememberSaveable(row.asset.id) { mutableStateOf(false) }
+  // The amount this field last saved. When the holding changes some other way (the asset was
+  // removed meanwhile, say), the field shows the new amount instead of old text.
+  var saved by rememberSaveable(row.asset.id) { mutableStateOf(row.quantity) }
+  LaunchedEffect(row.quantity) {
+    if (row.quantity != saved) {
+      text = row.quantity?.let(::plain).orEmpty()
+      invalid = false
+      saved = row.quantity
+    }
+  }
   Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
     Column(Modifier.weight(1f)) {
       Text(row.asset.symbol, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -237,6 +248,7 @@ private fun AmountRow(row: BalanceRow, currency: String, onAmountChange: (app.pr
       onValueChange = {
         text = it
         invalid = !onAmountChange(row.asset, it)
+        if (!invalid) saved = BalanceViewModel.parseAmount(it)?.takeIf { amount -> amount > 0 }
       },
       placeholder = { Text("0") },
       label = { Text("Amount") },

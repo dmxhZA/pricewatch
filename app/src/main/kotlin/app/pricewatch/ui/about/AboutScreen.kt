@@ -52,6 +52,7 @@ fun AboutRoute(onBack: () -> Unit) {
   val context = LocalContext.current
   val container = appContainer()
   val quotes by container.repository.quotes.collectAsState()
+  val watchlist by container.watchlistStore.assets.collectAsState()
   val settings by container.settingsStore.settings.collectAsState()
   val historyUpdatedAt by container.settingsStore.balanceUpdatedAt.collectAsState(container.settingsStore.balanceUpdatedAtMillis)
   val packageInfo = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
@@ -59,7 +60,8 @@ fun AboutRoute(onBack: () -> Unit) {
     AboutInfo(
       versionName = packageInfo?.versionName,
       versionCode = packageInfo?.let { PackageInfoCompat.getLongVersionCode(it) },
-      pricesUpdatedAtMillis = quotes.values.maxOfOrNull { it.fetchedAtMillis },
+      // Only what is on the watchlist: quotes of removed assets stay cached until the next start.
+      pricesUpdatedAtMillis = watchlist.mapNotNull { quotes[it.id]?.fetchedAtMillis }.maxOrNull(),
       historyUpdatedAtMillis = historyUpdatedAt,
       historyUpdateHours = settings.balanceUpdateHours,
       newsSource = settings.newsSource.label,
