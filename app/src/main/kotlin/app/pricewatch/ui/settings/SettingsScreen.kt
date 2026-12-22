@@ -39,6 +39,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.remember
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
@@ -64,7 +66,7 @@ import app.pricewatch.ui.common.shortMessage
 import app.pricewatch.ui.theme.PriceWatchTheme
 
 @Composable
-fun SettingsRoute(onBack: () -> Unit) {
+fun SettingsRoute(onBack: () -> Unit, onAbout: () -> Unit) {
   val container = appContainer()
   val viewModel = viewModel { SettingsViewModel(container.settingsStore, container.twelveData) }
   val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -78,6 +80,7 @@ fun SettingsRoute(onBack: () -> Unit) {
     onBalanceCurrencyChange = viewModel::setBalanceCurrency,
     onBalanceUpdateHoursChange = viewModel::setBalanceUpdateHours,
     onBalanceParallelismChange = viewModel::setBalanceParallelism,
+    onAbout = onAbout,
     onGetKey = {
       try {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(TwelveDataSource.SIGN_UP_URL)))
@@ -102,6 +105,7 @@ fun SettingsScreen(
   onBalanceCurrencyChange: (String) -> Unit = {},
   onBalanceUpdateHoursChange: (Int) -> Unit = {},
   onBalanceParallelismChange: (Int) -> Unit = {},
+  onAbout: () -> Unit = {},
 ) {
   Scaffold(
     topBar = {
@@ -163,21 +167,24 @@ fun SettingsScreen(
       }
 
       HorizontalDivider(Modifier.padding(top = 16.dp))
-      SectionTitle("My balance")
+      SectionTitle("Portfolio")
       BalanceSettings(state.settings, onBalanceCurrencyChange, onBalanceUpdateHoursChange, onBalanceParallelismChange)
 
       HorizontalDivider(Modifier.padding(top = 16.dp))
-      SectionTitle("About the data")
-      Paragraph(
-        "Crypto prices come from Coinbase's public market data and need no setup. Everything else comes from " +
-          "Twelve Data using your own free key."
-      )
-      Paragraph(
-        "Your watchlist, holdings, settings and API key are stored only on this device. The app talks to those " +
-          "two services, to the news source you chose, and to Frankfurter for exchange rates. It sends only " +
-          "asset names or symbols and currency codes, never your amounts."
-      )
-      Paragraph("Prices can be delayed and are for information only, not for trading decisions.")
+      Row(
+        Modifier.fillMaxWidth().clickable(onClick = onAbout).padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(Modifier.weight(1f)) {
+          Text("About PriceWatch", style = MaterialTheme.typography.bodyLarge)
+          Text(
+            "Version, data sources, last updates and privacy",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+      }
     }
   }
 }

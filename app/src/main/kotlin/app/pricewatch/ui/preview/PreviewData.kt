@@ -79,7 +79,6 @@ internal object PreviewData {
           WatchlistRow(sp500, appleQuote.copy(price = 688.12, change = -3.05, changePercent = -0.44)),
           WatchlistRow(euro, appleQuote.copy(price = 1.10214, change = -0.00033, changePercent = -0.03, marketOpen = true)),
         ),
-      updatedAtMillis = NOW,
     )
 
   val search =
@@ -145,7 +144,6 @@ internal object PreviewData {
             19_500.0 + i * 85.0 + 400 * kotlin.math.sin(i / 3.0),
           )
         },
-      lastUpdatedMillis = NOW,
     )
 
   val detail =

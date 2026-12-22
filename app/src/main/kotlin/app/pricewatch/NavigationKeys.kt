@@ -3,8 +3,8 @@ package app.pricewatch
 import androidx.navigation3.runtime.NavKey
 import kotlinx.serialization.Serializable
 
-/** The list of followed assets; the app's home. */
-@Serializable data object Watchlist : NavKey
+/** The app's home: the watchlist and portfolio tabs. */
+@Serializable data object Home : NavKey
 
 /** Finding assets and adding them to the watchlist. */
 @Serializable data object Search : NavKey
@@ -14,8 +14,8 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object AppSettings : NavKey
 
-/** What the user owns and how its value has grown. */
-@Serializable data object Balance : NavKey
+/** Version, data sources, last updates and privacy. */
+@Serializable data object About : NavKey
 
 /** One news story's overview: what the feed says about it, with a link to the full article. */
 @Serializable

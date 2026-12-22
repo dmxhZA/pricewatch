@@ -44,12 +44,14 @@ open the article in the browser directly.
 Only the asset's symbol or name is sent. Headlines are kept in memory for 30 minutes, then fetched
 again. Both are unofficial feeds: if one stops working, switch to the other in Settings.
 
-## My balance
+## Portfolio
 
-The wallet button on the watchlist opens **My balance**: enter how much you own of each asset (any
-decimal amount) to see what it is worth now and how the total has grown.
+The app has two tabs along the bottom: **Watchlist** and **Portfolio**. On Portfolio, enter how
+much you own of each asset (any decimal amount) to see what it is worth now and how the total has
+grown. Settings stay in the top-right corner; **About** (in Settings) shows the version, the data
+sources, when prices and the portfolio history were last updated, and the privacy notes.
 
-- The total is shown in one currency chosen under Settings → My balance. Holdings priced in other
+- The total is shown in one currency chosen under Settings → Portfolio. Holdings priced in other
   currencies are converted with the European Central Bank's daily reference rates from
   [Frankfurter](https://frankfurter.dev) (free, no key).
 - A background job (WorkManager) records each day's balance: once a day by default, or every 12 or

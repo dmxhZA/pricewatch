@@ -57,7 +57,6 @@ data class BalanceUiState(
   val hasHoldings: Boolean = false,
   val range: BalanceRange = BalanceRange.MONTH,
   val updating: Boolean = false,
-  val lastUpdatedMillis: Long? = null,
   /** The last update run from this screen, to explain what it could not do. */
   val lastUpdate: BalanceUpdate? = null,
   val updateError: Boolean = false,
@@ -84,9 +83,9 @@ class BalanceViewModel(
         combine(watchlist.assets, balance.holdings, market.quotes, ::Triple),
         combine(balance.days, range, ::Pair),
         latestRates,
-        combine(status, settings.balanceUpdatedAt, ::Pair),
+        status,
         settings.settings,
-      ) { (assets, holdings, quotes), (days, range), rates, (status, updatedAt), settings ->
+      ) { (assets, holdings, quotes), (days, range), rates, status, settings ->
         val currency = settings.balanceCurrency
         val rows =
           assets.map { asset ->
@@ -109,7 +108,6 @@ class BalanceViewModel(
           hasHoldings = holdings.isNotEmpty(),
           range = range,
           updating = status.updating,
-          lastUpdatedMillis = updatedAt,
           lastUpdate = status.lastUpdate,
           updateError = status.error,
         )
