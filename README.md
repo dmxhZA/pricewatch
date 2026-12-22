@@ -61,7 +61,7 @@ sources, when prices and the portfolio history were last updated, and the privac
 - History is real: each day is recorded with the amounts held that day, so it starts when you
   first enter amounts. Holdings, their dated changes and the daily values live in the database.
 - Each update costs one Twelve Data credit per stock, ETF or currency pair held (the daily-history
-  request); crypto is free. Opening My balance or pressing **Update now** also refreshes the quotes
+  request); crypto is free. Opening Portfolio or pressing **Update now** also refreshes the quotes
   of held assets that are due, at one credit each.
 
 ## Releases
