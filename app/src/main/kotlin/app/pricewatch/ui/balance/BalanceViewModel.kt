@@ -16,7 +16,10 @@ import app.pricewatch.data.store.WatchlistStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -57,7 +60,6 @@ data class BalanceUiState(
   val hasHoldings: Boolean = false,
   val range: BalanceRange = BalanceRange.MONTH,
   val updating: Boolean = false,
-  val lastUpdatedMillis: Long? = null,
   /** The last update run from this screen, to explain what it could not do. */
   val lastUpdate: BalanceUpdate? = null,
   val updateError: Boolean = false,
@@ -74,7 +76,10 @@ class BalanceViewModel(
 
   private val range = MutableStateFlow(BalanceRange.MONTH)
   /** Units of each currency per one balance currency, latest known; for today's values. */
-  private val latestRates = MutableStateFlow<Map<String, Double>>(emptyMap())
+  private val latestRates = MutableStateFlow(Rates("", emptyMap()))
+
+  /** Units of each currency per one [base], latest known. Only used while [base] is the one chosen. */
+  private data class Rates(val base: String, val perBase: Map<String, Double>)
   private val status = MutableStateFlow(Status())
 
   private data class Status(val updating: Boolean = false, val lastUpdate: BalanceUpdate? = null, val error: Boolean = false)
@@ -84,10 +89,13 @@ class BalanceViewModel(
         combine(watchlist.assets, balance.holdings, market.quotes, ::Triple),
         combine(balance.days, range, ::Pair),
         latestRates,
-        combine(status, settings.balanceUpdatedAt, ::Pair),
+        status,
         settings.settings,
-      ) { (assets, holdings, quotes), (days, range), rates, (status, updatedAt), settings ->
+      ) { (assets, holdings, quotes), (days, range), latest, status, settings ->
         val currency = settings.balanceCurrency
+        // Rates for another currency (just changed in Settings) would mislabel values; until the
+        // new ones arrive, holdings in other currencies show no value.
+        val rates = if (latest.base == currency) latest.perBase else emptyMap()
         val rows =
           assets.map { asset ->
             val quantity = holdings[asset.id]
@@ -109,7 +117,6 @@ class BalanceViewModel(
           hasHoldings = holdings.isNotEmpty(),
           range = range,
           updating = status.updating,
-          lastUpdatedMillis = updatedAt,
           lastUpdate = status.lastUpdate,
           updateError = status.error,
         )
@@ -118,6 +125,10 @@ class BalanceViewModel(
 
   init {
     refreshPrices()
+    // The portfolio tab stays alive while Settings is open: follow a change of currency.
+    viewModelScope.launch {
+      settings.settings.map { it.balanceCurrency }.distinctUntilChanged().collectLatest { loadRates(it) }
+    }
   }
 
   fun selectRange(range: BalanceRange) {
@@ -154,15 +165,17 @@ class BalanceViewModel(
       val held = balance.holdings.value.keys
       market.refresh(watchlist.assets.value.filter { it.id in held })
     }
-    viewModelScope.launch {
-      val today = balance.today()
-      try {
-        latestRates.value =
-          exchangeRates.daily(settings.settings.value.balanceCurrency, today.minusDays(10), today).entries.maxByOrNull { it.key }?.value
-            ?: emptyMap()
-      } catch (_: DataException) {
-        // Holdings in other currencies show no value until the rates can be read.
-      }
+    viewModelScope.launch { loadRates(settings.settings.value.balanceCurrency) }
+  }
+
+  private suspend fun loadRates(base: String) {
+    val today = balance.today()
+    try {
+      val perBase = exchangeRates.daily(base, today.minusDays(10), today).entries.maxByOrNull { it.key }?.value ?: emptyMap()
+      // An answer for a currency no longer chosen is dropped.
+      if (base == settings.settings.value.balanceCurrency) latestRates.value = Rates(base, perBase)
+    } catch (_: DataException) {
+      // Holdings in other currencies show no value until the rates can be read.
     }
   }
 

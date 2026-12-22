@@ -3,6 +3,15 @@
 What changed in each PriceWatch release, newest first. Releases are installed from the APK built
 on this machine; see the release-local-apk skill.
 
+## Unreleased
+
+- **Two tabs along the bottom:** Watchlist and Portfolio (formerly My balance), equal and always
+  one tap away. Settings stay in the top-right corner. Adding and editing belong to the Watchlist
+  tab, and edit mode hides the tabs while it is on.
+- **About:** a new page in Settings with the version, the data sources, when prices and the
+  portfolio history were last updated, and the privacy notes.
+- The "Updated …" times are gone from the Watchlist and Portfolio screens; they are on About now.
+
 ## 1.4 (versionCode 5)
 
 ### New: My balance

@@ -14,7 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -27,12 +27,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material3.ScaffoldDefaults
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -53,7 +56,7 @@ import app.pricewatch.ui.theme.PriceWatchTheme
 import java.time.ZoneOffset
 
 @Composable
-fun BalanceRoute(onBack: () -> Unit) {
+fun BalanceRoute(onSettings: () -> Unit, contentWindowInsets: WindowInsets = ScaffoldDefaults.contentWindowInsets) {
   val container = appContainer()
   val viewModel = viewModel {
     BalanceViewModel(
@@ -66,7 +69,7 @@ fun BalanceRoute(onBack: () -> Unit) {
     )
   }
   val state by viewModel.uiState.collectAsStateWithLifecycle()
-  BalanceScreen(state, viewModel::selectRange, viewModel::setAmount, viewModel::updateNow, onBack)
+  BalanceScreen(state, viewModel::selectRange, viewModel::setAmount, viewModel::updateNow, onSettings, contentWindowInsets)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,17 +79,17 @@ fun BalanceScreen(
   onSelectRange: (BalanceRange) -> Unit,
   onAmountChange: (app.pricewatch.data.model.Asset, String) -> Boolean,
   onUpdateNow: () -> Unit,
-  onBack: () -> Unit,
+  onSettings: () -> Unit,
+  contentWindowInsets: WindowInsets = ScaffoldDefaults.contentWindowInsets,
 ) {
   Scaffold(
+    contentWindowInsets = contentWindowInsets,
     topBar = {
       TopAppBar(
-        navigationIcon = {
-          IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-        },
-        title = { Text("My balance") },
+        title = { Text("Portfolio") },
+        actions = { IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, contentDescription = "Settings") } },
       )
-    }
+    },
   ) { innerPadding ->
     Column(Modifier.padding(innerPadding).fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
       Total(state)
@@ -194,11 +197,7 @@ private fun Chart(state: BalanceUiState, onSelectRange: (BalanceRange) -> Unit) 
 private fun UpdateStatus(state: BalanceUiState, onUpdateNow: () -> Unit) {
   Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
     Text(
-      when {
-        state.updating -> "Updating…"
-        state.lastUpdatedMillis != null -> "History updated ${Formatters.moment(state.lastUpdatedMillis)}"
-        else -> "History not recorded yet"
-      },
+      if (state.updating) "Updating…" else "",
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
       modifier = Modifier.weight(1f),
@@ -223,6 +222,16 @@ private fun AmountRow(row: BalanceRow, currency: String, onAmountChange: (app.pr
   // The field owns its text so typing "0." or "0,2" is never rewritten.
   var text by rememberSaveable(row.asset.id) { mutableStateOf(row.quantity?.let(::plain).orEmpty()) }
   var invalid by rememberSaveable(row.asset.id) { mutableStateOf(false) }
+  // The amount this field last saved. When the holding changes some other way (the asset was
+  // removed meanwhile, say), the field shows the new amount instead of old text.
+  var saved by rememberSaveable(row.asset.id) { mutableStateOf(row.quantity) }
+  LaunchedEffect(row.quantity) {
+    if (row.quantity != saved) {
+      text = row.quantity?.let(::plain).orEmpty()
+      invalid = false
+      saved = row.quantity
+    }
+  }
   Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
     Column(Modifier.weight(1f)) {
       Text(row.asset.symbol, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -239,6 +248,7 @@ private fun AmountRow(row: BalanceRow, currency: String, onAmountChange: (app.pr
       onValueChange = {
         text = it
         invalid = !onAmountChange(row.asset, it)
+        if (!invalid) saved = BalanceViewModel.parseAmount(it)?.takeIf { amount -> amount > 0 }
       },
       placeholder = { Text("0") },
       label = { Text("Amount") },
@@ -289,7 +299,6 @@ private fun BalanceEmptyDarkPreview() {
         history = emptyList(),
         recordedDays = 0,
         hasHoldings = false,
-        lastUpdatedMillis = null,
       ), {}, { _, _ -> true }, {}, {})
   }
 }

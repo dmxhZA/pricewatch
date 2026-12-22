@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onFirst
@@ -22,6 +23,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.pricewatch.data.model.AssetGroup
 import app.pricewatch.data.source.HttpResponse
 import android.content.Intent
+import app.pricewatch.data.balance.ExchangeRates
 import app.pricewatch.data.news.GoogleNews
 import app.pricewatch.data.news.YahooNews
 import app.pricewatch.testing.FakeCipher
@@ -65,6 +67,11 @@ private fun recordedBackend(request: Request): HttpResponse =
         request.path.endsWith("/stats") -> ok(fixture("cb_stats.json"))
         request.path.endsWith("/candles") -> ok(fixture("cb_candles.json"))
         else -> HttpResponse(404, fixture("cb_bad.json"))
+      }
+    request.url.startsWith(ExchangeRates.URL) ->
+      when (request.query["base"]) {
+        "EUR" -> ok("""{"base":"EUR","rates":{"2026-12-18":{"USD":1.25}}}""")
+        else -> ok("""{"base":"USD","rates":{"2026-12-18":{"EUR":0.8}}}""")
       }
     request.url == YahooNews.URL -> ok(fixture("yahoo_news_aapl.xml"))
     request.url == GoogleNews.URL -> ok(fixture("google_news_apple.xml"))
@@ -111,7 +118,19 @@ class AppFlowTest {
       compose.onAllNodes(hasContentDescription(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
     }
 
-  private fun exists(text: String) = compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+  private fun exists(text: String, substring: Boolean = false) =
+    compose.onAllNodes(hasText(text, substring = substring)).fetchSemanticsNodes().isNotEmpty()
+
+  /** Picks a tab in the bottom bar; its label is also the screen's title, so match the clickable one. */
+  private fun openTab(label: String) {
+    compose.onNode(hasText(label) and hasClickAction() and isSelectable()).performClick()
+    compose.waitForIdle()
+  }
+
+  /** The watchlist tab is showing. */
+  private fun onWatchlist() {
+    compose.onNode(hasText("Watchlist") and isSelectable()).assertIsSelected()
+  }
 
   private fun pressBack() {
     compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
@@ -194,7 +213,7 @@ class AppFlowTest {
     waitFor("the range change to return") { exists("▼ 22,659.66 (24.95%) past year") }
 
     pressBack()
-    compose.onNodeWithText("Watchlist").assertIsDisplayed()
+    onWatchlist()
   }
 
   @Test
@@ -315,7 +334,7 @@ class AppFlowTest {
     addEtherFromSearch()
     waitForText("68,161.53")
 
-    compose.onNodeWithContentDescription("My balance").performClick()
+    openTab("Portfolio")
     waitForText("Enter how much you own of each asset below to see your balance.")
     compose.onNode(hasSetTextAction()).performTextInput("2,5")
 
@@ -326,11 +345,11 @@ class AppFlowTest {
     compose.onNodeWithText("Update now").performScrollTo().performClick()
     waitFor("the day to be recorded") { app.container.balance.days.value.isNotEmpty() }
     waitFor("the update to finish") { exists("Update now") && !exists("Updating…") }
-    compose.onNode(hasText("History updated", substring = true)).assertIsDisplayed()
+    assertTrue("the update time is recorded", app.container.settingsStore.balanceUpdatedAtMillis != null)
     assertTrue(app.http.requests.any { it.path.endsWith("/candles") && it.query["granularity"] == "86400" })
 
     // Removing the asset means owning none of it from today on.
-    pressBack()
+    openTab("Watchlist")
     compose.onNodeWithContentDescription("Edit watchlist").performClick()
     compose.onNodeWithContentDescription("Remove ETH-USD").performClick()
     waitFor("the holding to go") { app.container.balance.holdings.value.isEmpty() }
@@ -352,6 +371,90 @@ class AppFlowTest {
   }
 
   @Test
+  fun `the tabs switch between watchlist and portfolio, and about shows the app's facts`() {
+    addEtherFromSearch()
+    waitForText("68,161.53")
+    onWatchlist()
+    compose.onNodeWithContentDescription("Add asset").assertIsDisplayed()
+
+    openTab("Portfolio")
+    waitForText("Enter how much you own of each asset below to see your balance.")
+    // Adding and editing belong to the watchlist.
+    compose.onNodeWithContentDescription("Add asset").assertDoesNotExist()
+    compose.onNodeWithContentDescription("Edit watchlist").assertDoesNotExist()
+    // No update times on the main screens any more.
+    assertTrue(!exists("Updated", substring = true))
+
+    compose.onNodeWithContentDescription("Settings").performClick()
+    compose.onNodeWithText("About PriceWatch").performScrollTo().performClick()
+    waitForText("Last updates")
+    compose.onNodeWithText("Prices").assertIsDisplayed()
+    compose.onNodeWithText("Not recorded yet").assertIsDisplayed()
+    compose.onNodeWithText("twelvedata.com").performScrollTo().performClick()
+    assertEquals("https://twelvedata.com", Shadows.shadowOf(app).nextStartedActivity.dataString)
+
+    // Back through Settings to the tab that was open.
+    pressBack()
+    pressBack()
+    compose.onNode(hasText("Portfolio") and isSelectable()).assertIsSelected()
+    openTab("Watchlist")
+    waitForText("68,161.53")
+  }
+
+  @Test
+  fun `edit mode hides the tabs`() {
+    addEtherFromSearch()
+    compose.onNodeWithContentDescription("Edit watchlist").performClick()
+    compose.onNode(hasText("Portfolio") and isSelectable()).assertDoesNotExist()
+    compose.onNodeWithContentDescription("Done editing").performClick()
+    compose.onNode(hasText("Portfolio") and isSelectable()).assertExists()
+  }
+
+  @Test
+  fun `the portfolio follows a change of currency made while it stays open`() {
+    addEtherFromSearch()
+    waitForText("68,161.53")
+    openTab("Portfolio")
+    compose.onNode(hasSetTextAction()).performTextInput("2.5")
+    waitForText("170,403.83")
+
+    compose.onNodeWithContentDescription("Settings").performClick()
+    compose.onNodeWithText("Currency: USD").performScrollTo().performClick()
+    compose.onNodeWithText("EUR").performClick()
+    pressBack()
+
+    // 2.5 × 68,161.53 USD at 1.25 USD per EUR, labelled EUR; never the dollar amount as euros.
+    waitForText("136,323.06")
+    compose.onNodeWithText(" EUR").assertExists()
+    assertTrue(!exists("170,403.83"))
+  }
+
+  @Test
+  fun `an amount field forgets a holding that ended while it was away`() {
+    addEtherFromSearch()
+    waitForText("68,161.53")
+    openTab("Portfolio")
+    compose.onNode(hasSetTextAction()).performTextInput("2.5")
+    waitFor("the holding") { app.container.balance.holdings.value.isNotEmpty() }
+
+    // Removed and added again on the watchlist, without Undo.
+    openTab("Watchlist")
+    compose.onNodeWithContentDescription("Edit watchlist").performClick()
+    compose.onNodeWithContentDescription("Remove ETH-USD").performClick()
+    waitFor("the list to empty") { app.container.watchlistStore.assets.value.isEmpty() }
+    compose.onNodeWithContentDescription("Settings").performClick()
+    compose.onNodeWithText("About PriceWatch").performScrollTo().performClick()
+    waitForText("Not downloaded yet")
+    pressBack()
+    pressBack()
+    addEtherFromSearch()
+
+    openTab("Portfolio")
+    waitForText("Enter how much you own of each asset below to see your balance.")
+    assertTrue("the old 2.5 is gone", !exists("2.5"))
+  }
+
+  @Test
   fun `back leaves edit mode before it leaves the app`() {
     addEtherFromSearch()
     compose.onNodeWithContentDescription("Edit watchlist").performClick()
@@ -359,7 +462,7 @@ class AppFlowTest {
 
     pressBack()
 
-    compose.onNodeWithText("Watchlist").assertIsDisplayed()
+    onWatchlist()
     assertTrue(!compose.activity.isFinishing)
   }
 

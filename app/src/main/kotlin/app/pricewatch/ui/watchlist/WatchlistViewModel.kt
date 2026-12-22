@@ -39,8 +39,6 @@ data class WatchlistUiState(
   val userRefreshing: Boolean = false,
   /** Set while the free plan's rate limit holds back the next request: when it will be sent. */
   val waitingUntilMillis: Long? = null,
-  /** When the newest quote on screen was downloaded. */
-  val updatedAtMillis: Long? = null,
   /** The list contains assets that cannot be priced until an API key is entered. */
   val needsApiKey: Boolean = false,
   val autoRefreshSeconds: Int = Settings.DEFAULT_AUTO_REFRESH_SECONDS,
@@ -79,7 +77,6 @@ class WatchlistViewModel(
           userRefreshing = userRefreshes > 0 && waitingUntil == null,
           // Only worth mentioning while something on this list is actually waiting for it.
           waitingUntilMillis = waitingUntil.takeIf { refreshing.isNotEmpty() },
-          updatedAtMillis = rows.mapNotNull { it.quote?.fetchedAtMillis }.maxOrNull(),
           needsApiKey =
             settings.twelveDataApiKey.isBlank() && rows.any { it.asset.provider == Provider.TWELVE_DATA },
           autoRefreshSeconds = settings.autoRefreshSeconds,

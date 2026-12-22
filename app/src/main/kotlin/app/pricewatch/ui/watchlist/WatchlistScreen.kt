@@ -23,7 +23,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBox
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
@@ -63,6 +62,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material3.ScaffoldDefaults
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -92,7 +93,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-fun WatchlistRoute(onAdd: () -> Unit, onOpen: (Asset) -> Unit, onSettings: () -> Unit, onBalance: () -> Unit) {
+fun WatchlistRoute(
+  onAdd: () -> Unit,
+  onOpen: (Asset) -> Unit,
+  onSettings: () -> Unit,
+  onEditingChange: (Boolean) -> Unit = {},
+  contentWindowInsets: WindowInsets = ScaffoldDefaults.contentWindowInsets,
+) {
   val container = appContainer()
   val viewModel = viewModel {
     WatchlistViewModel(container.watchlistStore, container.repository, container.settingsStore, container.assetRemoval)
@@ -120,7 +127,8 @@ fun WatchlistRoute(onAdd: () -> Unit, onOpen: (Asset) -> Unit, onSettings: () ->
     onAdd = onAdd,
     onOpen = onOpen,
     onSettings = onSettings,
-    onBalance = onBalance,
+    onEditingChange = onEditingChange,
+    contentWindowInsets = contentWindowInsets,
     onMove = viewModel::move,
     onMoveSection = viewModel::moveSection,
     onEdit = viewModel::edit,
@@ -155,31 +163,22 @@ fun WatchlistScreen(
   onRemove: (Asset) -> Unit,
   snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
   initiallyEditing: Boolean = false,
-  onBalance: () -> Unit = {},
+  /** Told when edit mode starts and ends, so the home screen can hide its tabs meanwhile. */
+  onEditingChange: (Boolean) -> Unit = {},
+  contentWindowInsets: WindowInsets = ScaffoldDefaults.contentWindowInsets,
 ) {
   var editing by rememberSaveable { mutableStateOf(initiallyEditing) }
+  LaunchedEffect(editing) { onEditingChange(editing) }
   var editingId by rememberSaveable { mutableStateOf<String?>(null) }
   val isEmpty = state.rows.isEmpty()
   LaunchedEffect(isEmpty) { if (isEmpty) editing = false }
   BackHandler(enabled = editing) { editing = false }
 
   Scaffold(
+    contentWindowInsets = contentWindowInsets,
     topBar = {
       TopAppBar(
-        title = {
-          Column {
-            Text(if (editing) "Edit watchlist" else "Watchlist")
-            state.updatedAtMillis
-              ?.takeIf { !editing }
-              ?.let {
-                Text(
-                  "Updated ${Formatters.moment(it)}",
-                  style = MaterialTheme.typography.labelMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-          }
-        },
+        title = { Text(if (editing) "Edit watchlist" else "Watchlist") },
         actions = {
           if (editing) {
             IconButton(onClick = { editing = false }) { Icon(Icons.Default.Check, contentDescription = "Done editing") }
@@ -187,8 +186,6 @@ fun WatchlistScreen(
             if (!isEmpty) {
               IconButton(onClick = { editing = true }) { Icon(Icons.Default.Edit, contentDescription = "Edit watchlist") }
             }
-            // Also with an empty list: what was owned before stays on record.
-            IconButton(onClick = onBalance) { Icon(Icons.Default.AccountBox, contentDescription = "My balance") }
             IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
           }
         },
