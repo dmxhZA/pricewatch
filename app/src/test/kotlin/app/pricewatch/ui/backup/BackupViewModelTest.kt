@@ -8,7 +8,10 @@ import app.pricewatch.data.source.HttpResponse
 import app.pricewatch.testing.Assets
 import app.pricewatch.testing.FakeCipher
 import app.pricewatch.testing.FakeHttp
+import app.pricewatch.data.db.BalanceDayRow
 import java.io.File
+import java.time.LocalDate
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -183,6 +186,24 @@ class BackupViewModelTest {
     val deadline = System.currentTimeMillis() + 10_000
     while (!condition() && System.currentTimeMillis() < deadline) Thread.sleep(10)
     assertTrue(condition())
+  }
+
+  @Test
+  fun `a backup that cannot be saved leaves the file it would have replaced as it was`() {
+    val files = Files()
+    File(files.dir, "older.zip").writeText("an older backup")
+    val phone = phone()
+    // About 50 MB of history as JSON: more than a restore accepts, so the save is refused.
+    val days = List(200_000) { i -> BalanceDayRow(LocalDate.of(1990, 1, 1).plusDays(i % 9_000L).toString(), "asset-${i / 9_000}", 1.0, 1.0, "USD", 1.0, "USD") }
+    runBlocking { phone.balance.replaceAll(emptyList(), emptyMap(), emptyList(), days) }
+    val vm = viewModel(phone, files)
+    vm.setScope(BackupScope.ALL)
+
+    vm.prepareSave(null)
+    vm.save(Uri.parse("content://documents/older.zip"))
+
+    assertTrue(vm.uiState.value.message!!.startsWith("Could not save the backup"))
+    assertEquals("an older backup", File(files.dir, "older.zip").readText())
   }
 
   @Test

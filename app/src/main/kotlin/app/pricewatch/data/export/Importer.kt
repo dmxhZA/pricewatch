@@ -92,7 +92,7 @@ class Importer(
    * cannot be saved. Runs to the end even if the caller is cancelled (the screen closed), so memory
    * and storage never disagree.
    */
-  suspend fun apply(plan: ImportPlan) =
+  suspend fun apply(plan: ImportPlan): Int =
     withContext(NonCancellable) {
       when (plan.scope) {
         BackupScope.WATCHLIST -> restoreWatchlist(plan)
@@ -100,17 +100,20 @@ class Importer(
       }
     }
 
-  private suspend fun restoreWatchlist(plan: ImportPlan) {
-    val current = watchlist.assets.value
-    val added = plan.newAssets.filter { asset -> current.none { it.id == asset.id } }
+  /** Returns how many assets were added. */
+  private suspend fun restoreWatchlist(plan: ImportPlan): Int {
     try {
       // Onto an empty watchlist (a new phone), the backup's section order comes along. Saved
       // first: once the list is filled, a retry would no longer see it empty.
-      if (current.isEmpty() && plan.sectionOrder.isNotEmpty()) settings.setSectionOrder(plan.sectionOrder)
+      if (watchlist.assets.value.isEmpty() && plan.sectionOrder.isNotEmpty()) settings.setSectionOrder(plan.sectionOrder)
     } catch (e: Exception) {
       // The new order already shows; only saving it failed, and a retry saves it.
       throw RestoreException(partly = true, e)
     }
+    // Read after the wait above, so a change made meanwhile is kept, and only what is still
+    // missing now is added.
+    val current = watchlist.assets.value
+    val added = plan.newAssets.filter { asset -> current.none { it.id == asset.id } }
     try {
       // The whole list is written even when nothing is new: a retry after a failed write must
       // still save what is already in memory.
@@ -118,13 +121,16 @@ class Importer(
     } catch (e: Exception) {
       throw RestoreException(partly = true, e)
     }
+    return added.size
   }
 
   /** No balance update runs meanwhile: it would value the restored portfolio with the old settings. */
-  private suspend fun restoreAll(plan: ImportPlan) = balanceUpdater.whileIdle { replaceEverything(plan) }
+  private suspend fun restoreAll(plan: ImportPlan): Int = balanceUpdater.whileIdle { replaceEverything(plan) }
 
-  private suspend fun replaceEverything(plan: ImportPlan) {
-    val portfolio = plan.portfolio ?: RestoredPortfolio(emptyList(), emptyMap(), emptyList(), emptyList())
+  /** Returns how many assets the restored watchlist has. */
+  private suspend fun replaceEverything(plan: ImportPlan): Int {
+    // Never an empty stand-in: that would wipe the portfolio. The codec refuses such backups.
+    val portfolio = plan.portfolio ?: throw RestoreException(partly = false, IllegalStateException("A full backup without a portfolio"))
     try {
       balance.replaceAll(portfolio.heldAssets, portfolio.holdings, portfolio.changes, portfolio.days)
     } catch (e: Exception) {
@@ -150,6 +156,7 @@ class Importer(
     }
     // Quotes and price history of assets no longer listed go; the rest download as usual.
     repository.retainOnly(plan.assets.mapTo(HashSet()) { it.id })
+    return plan.assets.size
   }
 
   private fun restoredSettings(file: ExportSettings, skipped: MutableList<String>): RestoredSettings {
@@ -174,23 +181,30 @@ class Importer(
     val held = file.heldAssets.mapNotNull { it.toAsset(skipped) }.distinctBy { it.id }
     val known = held.mapTo(HashSet()) { it.id }
     // Amounts only for assets this app can value; a balance day is a past value and always stays.
-    val holdings =
-      file.holdings.filter { it.assetId in known && it.quantity > 0 && it.quantity.isFinite() }.associate { it.assetId to it.quantity }
+    // Two reasons to leave an amount out, reported apart: an asset this version can't show, or a
+    // value that can't be right (none or negative, a bad date, the same day twice).
+    val ofKnown = file.holdings.filter { it.assetId in known }
+    val holdings = ofKnown.filter { it.quantity > 0 && it.quantity.isFinite() }.associate { it.assetId to it.quantity }
+    val changesOfKnown = file.holdingChanges.filter { it.assetId in known }
     val changes =
-      file.holdingChanges
-        .filter { it.assetId in known && it.quantity >= 0 && it.quantity.isFinite() && isDate(it.date) }
+      changesOfKnown
+        .filter { it.quantity >= 0 && it.quantity.isFinite() && isDate(it.date) }
         .map { HoldingChangeRow(it.assetId, it.date, it.quantity) }
         .distinctBy { it.assetId to it.effectiveDate }
-    val dropped = (file.holdings.size - holdings.size) + (file.holdingChanges.size - changes.size)
-    if (dropped > 0) skipped += "$dropped holding ${if (dropped == 1) "entry" else "entries"} of assets this version can't show"
+    val unknown = (file.holdings.size - ofKnown.size) + (file.holdingChanges.size - changesOfKnown.size)
+    if (unknown > 0) skipped += "${entries(unknown, "holding entry", "holding entries")} of assets this version can't show"
+    val damaged = (ofKnown.size - holdings.size) + (changesOfKnown.size - changes.size)
+    if (damaged > 0) skipped += "${entries(damaged, "damaged holding entry", "damaged holding entries")}"
     val days =
       file.balanceDays
         .filter { isDate(it.date) && it.quantity.isFinite() && it.close.isFinite() && it.value?.isFinite() != false }
         .map { BalanceDayRow(it.date, it.assetId, it.quantity, it.close, it.currency, it.value, it.valueCurrency, it.provisional) }
         .distinctBy { it.date to it.assetId }
-    if (days.size < file.balanceDays.size) skipped += "${file.balanceDays.size - days.size} damaged portfolio days"
+    if (days.size < file.balanceDays.size) skipped += entries(file.balanceDays.size - days.size, "damaged portfolio day", "damaged portfolio days")
     return RestoredPortfolio(held, holdings, changes, days)
   }
+
+  private fun entries(count: Int, one: String, many: String) = if (count == 1) "1 $one" else "$count $many"
 
   private fun ExportAsset.toAsset(skipped: MutableList<String>): Asset? {
     val provider = enumOrNull<Provider>(provider)

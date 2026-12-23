@@ -107,7 +107,9 @@ the 600,000 and older backups still open.
 - Only flat names are read: `manifest.json`, `data.enc` and names like `name.json`. Entries with
   folders in their names, and files the reader does not know, are skipped.
 - A file appearing twice is refused.
-- At most 64 entries, 20 MB per file and 50 MB in all, uncompressed (against zip bombs).
+- At most 64 entries, 32 MB per file and 64 MB in all, uncompressed (against zip bombs). Skipped
+  entries count too. The app's writer keeps to the same limits, so every backup it saves can be
+  restored; ten years of a 20-asset portfolio come to about 15 MB.
 
 ## Compatibility rules
 

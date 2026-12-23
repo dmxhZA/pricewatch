@@ -39,7 +39,12 @@ object BackupCrypto {
 
   /** Encrypts [plain]; [associated] (the manifest) is authenticated too, so it cannot be changed. */
   fun seal(plain: ByteArray, password: CharArray, parameters: ExportEncryption, associated: ByteArray): ByteArray =
-    cipher(Cipher.ENCRYPT_MODE, password, parameters, associated).doFinal(plain)
+    try {
+      cipher(Cipher.ENCRYPT_MODE, password, parameters, associated).doFinal(plain)
+    } catch (e: GeneralSecurityException) {
+      // A phone without AES-GCM or PBKDF2-SHA256: reported, not a crash.
+      throw ExportFormatException("This phone could not encrypt the backup", e)
+    }
 
   /** Throws [BackupPasswordException] for a wrong password or changed bytes, [ExportFormatException] otherwise. */
   fun open(sealed: ByteArray, password: CharArray, parameters: ExportEncryption, associated: ByteArray): ByteArray =

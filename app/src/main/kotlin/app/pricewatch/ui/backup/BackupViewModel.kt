@@ -13,6 +13,7 @@ import app.pricewatch.data.export.ImportPlan
 import app.pricewatch.data.export.Importer
 import app.pricewatch.data.export.RestoreException
 import app.pricewatch.data.store.SettingsStore
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -116,12 +117,16 @@ class BackupViewModel(
       return
     }
     val password = choice.password
-    val snapshot = exporter.snapshot(choice.scope)
     state.update { it.copy(work = BackupWork.SAVING) }
     viewModelScope.launch {
       val message =
         try {
-          withContext(work) { files.openOutput(uri).use { BackupArchive.write(it, snapshot, password) } }
+          withContext(work) {
+            // Built and checked in memory first: the chosen file, perhaps an older backup being
+            // replaced, is opened (and emptied) only once there is a complete backup to put in it.
+            val bytes = ByteArrayOutputStream().also { BackupArchive.write(it, exporter.snapshot(choice.scope), password) }
+            files.openOutput(uri).use { bytes.writeTo(it) }
+          }
           when (choice.scope) {
             BackupScope.WATCHLIST -> "Watchlist saved"
             BackupScope.ALL -> "Backup saved"
@@ -155,7 +160,7 @@ class BackupViewModel(
         if (backup.needsPassword) {
           state.update { it.copy(work = null, restore = RestoreStep.NeedsPassword()) }
         } else {
-          val plan = importer.plan(withContext(work) { backup.read(null) })
+          val plan = withContext(work) { importer.plan(backup.read(null)) }
           state.update { it.copy(work = null, restore = RestoreStep.Ready(plan)) }
         }
       } catch (e: ExportFormatException) {
@@ -180,7 +185,7 @@ class BackupViewModel(
     state.update { it.copy(work = BackupWork.OPENING) }
     restoreJob = viewModelScope.launch {
       try {
-        val plan = importer.plan(withContext(work) { backup.read(password) })
+        val plan = withContext(work) { importer.plan(backup.read(password)) }
         state.update { it.copy(work = null, restore = RestoreStep.Ready(plan)) }
       } catch (_: BackupPasswordException) {
         // A failure can arrive after Cancel; it must not bring the restore back.
@@ -201,10 +206,10 @@ class BackupViewModel(
     viewModelScope.launch {
       val message =
         try {
-          importer.apply(plan)
+          val added = importer.apply(plan)
           when (plan.scope) {
             BackupScope.WATCHLIST ->
-              when (val added = plan.newAssets.size) {
+              when (added) {
                 0 -> "Everything in the backup is already on your watchlist"
                 1 -> "Added 1 asset to your watchlist"
                 else -> "Added $added assets to your watchlist"

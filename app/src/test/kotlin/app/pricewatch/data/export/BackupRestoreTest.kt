@@ -64,6 +64,21 @@ class BackupRestoreTest {
   private fun backup(from: AppContainer, scope: BackupScope, password: String? = null): ByteArray =
     ByteArrayOutputStream().also { BackupArchive.write(it, from.exporter.snapshot(scope), password?.toCharArray(), 1_000) }.toByteArray()
 
+  @Test
+  fun `the count of assets added is what was still missing when restoring, not when opening`() {
+    val bytes = backup(usedPhone(), BackupScope.WATCHLIST)
+    val other = phone()
+    val plan = other.importer.plan(BackupArchive.open(ByteArrayInputStream(bytes)).read(null))
+    assertEquals(2, plan.newAssets.size)
+
+    // One of them is added by hand before the restore is confirmed.
+    other.watchlistStore.add(Assets.bitcoin)
+    val added = runBlocking { other.importer.apply(plan) }
+
+    assertEquals(1, added)
+    assertEquals(2, other.watchlistStore.assets.value.size)
+  }
+
   private fun restore(into: AppContainer, bytes: ByteArray, password: String? = null): ImportPlan = runBlocking {
     val plan = into.importer.plan(BackupArchive.open(ByteArrayInputStream(bytes)).read(password?.toCharArray()))
     into.importer.apply(plan)
@@ -166,7 +181,11 @@ class BackupRestoreTest {
           ExportPortfolio(
             heldAssets = listOf(ExportAsset("SOME_FUTURE_EXCHANGE", "XYZ", "Xyz", "STOCK"), ExportAsset("COINBASE", "BTC-USD", "Bitcoin", "CRYPTO", "Coinbase", "USD")),
             holdings = listOf(ExportHolding("SOME_FUTURE_EXCHANGE|XYZ|", 2.0)),
-            holdingChanges = listOf(ExportHoldingChange("COINBASE|BTC-USD|Coinbase", "-999999999-01-01", 1.0)),
+            holdingChanges =
+              listOf(
+                ExportHoldingChange("COINBASE|BTC-USD|Coinbase", "-999999999-01-01", 1.0),
+                ExportHoldingChange("SOME_FUTURE_EXCHANGE|XYZ|", "2026-12-01", 2.0),
+              ),
             balanceDays =
               listOf(
                 ExportBalanceDay("2026-12-01", "SOME_FUTURE_EXCHANGE|XYZ|", 2.0, 5.0, "USD", 10.0, "USD"),
@@ -188,6 +207,10 @@ class BackupRestoreTest {
     assertTrue("far-off dates are dropped", plan.portfolio!!.changes.isEmpty())
     assertEquals("a past value stays, a far-off one goes", listOf("2026-12-01"), plan.portfolio!!.days.map { it.date })
     val skipped = plan.skipped.joinToString()
-    listOf("SOME_FUTURE_EXCHANGE", "FAVOURITES", "SOME_FEED", "XXX", "holding").forEach { assertTrue("$it in: $skipped", skipped.contains(it)) }
+    listOf("SOME_FUTURE_EXCHANGE", "FAVOURITES", "SOME_FEED", "XXX").forEach { assertTrue("$it in: $skipped", skipped.contains(it)) }
+    // Each reason named as it is: an asset this version can't show, or a value that can't be right.
+    assertTrue(skipped, plan.skipped.contains("2 holding entries of assets this version can't show"))
+    assertTrue(skipped, plan.skipped.contains("1 damaged holding entry"))
+    assertTrue(skipped, plan.skipped.contains("1 damaged portfolio day"))
   }
 }

@@ -200,7 +200,15 @@ private fun SaveSection(
   Paragraph("The Twelve Data API key is never included. Enter it again after restoring on a new phone.")
   val ready = !state.protect || (password.isNotEmpty() && password == confirmation)
   Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-    Button(onClick = { onSave(if (state.protect) password.toCharArray() else null) }, enabled = ready && state.work == null) {
+    Button(
+      onClick = {
+        onSave(if (state.protect) password.toCharArray() else null)
+        // Handed over: the fields let go of it rather than keep it until the screen closes.
+        password = ""
+        confirmation = ""
+      },
+      enabled = ready && state.work == null,
+    ) {
       Text("Save backup")
     }
     if (state.work == BackupWork.SAVING) Progress()
@@ -229,7 +237,15 @@ private fun RestoreSection(
       PasswordField("Backup password", password, { password = it }, visible, { visible = !visible }, ImeAction.Done, isError = step.wrong)
       if (step.wrong) Paragraph("Wrong password, or the file is damaged.", isError = true)
       Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { onUnlock(password.toCharArray()) }, enabled = password.isNotEmpty() && state.work == null) { Text("Open") }
+        Button(
+          onClick = {
+            onUnlock(password.toCharArray())
+            password = ""
+          },
+          enabled = password.isNotEmpty() && state.work == null,
+        ) {
+          Text("Open")
+        }
         TextButton(onClick = onCancelRestore) { Text("Cancel") }
       }
     }
@@ -248,10 +264,13 @@ private fun Preview(plan: ImportPlan, restoring: Boolean, onRestore: () -> Unit,
       } + (plan.exportedAt?.let { " from ${it.take(10)}" } ?: ""),
       style = MaterialTheme.typography.titleMedium,
     )
-    plan.summary().forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+    // Counted once per backup, not on every recomposition: a full one can have many thousand days.
+    val summary = remember(plan) { plan.summary() }
+    summary.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
     if (plan.skipped.isNotEmpty()) {
       Text(
-        "Made by a newer PriceWatch, so some entries can't be restored: " + plan.skipped.joinToString(", "),
+        // A newer app's values, or damaged ones: the entries name which.
+        "Some entries can't be restored: " + plan.skipped.joinToString(", "),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
