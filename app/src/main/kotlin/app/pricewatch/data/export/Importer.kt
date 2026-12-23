@@ -101,25 +101,31 @@ class Importer(
     }
 
   private suspend fun restoreWatchlist(plan: ImportPlan) {
-    // Onto an empty watchlist (a new phone), the backup's section order comes along.
-    val wasEmpty = watchlist.assets.value.isEmpty()
     val current = watchlist.assets.value
     val added = plan.newAssets.filter { asset -> current.none { it.id == asset.id } }
     try {
-      if (added.isNotEmpty()) watchlist.replaceAll(current + added)
-      if (wasEmpty && plan.sectionOrder.isNotEmpty()) settings.setSectionOrder(plan.sectionOrder)
+      // Onto an empty watchlist (a new phone), the backup's section order comes along. Saved
+      // first: once the list is filled, a retry would no longer see it empty.
+      if (current.isEmpty() && plan.sectionOrder.isNotEmpty()) settings.setSectionOrder(plan.sectionOrder)
     } catch (e: Exception) {
-      throw RestoreException(partly = added.isNotEmpty(), e)
+      throw RestoreException(partly = false, e)
+    }
+    try {
+      // The whole list is written even when nothing is new: a retry after a failed write must
+      // still save what is already in memory.
+      watchlist.replaceAll(current + added)
+    } catch (e: Exception) {
+      throw RestoreException(partly = true, e)
     }
   }
 
-  private suspend fun restoreAll(plan: ImportPlan) {
+  /** No balance update runs meanwhile: it would value the restored portfolio with the old settings. */
+  private suspend fun restoreAll(plan: ImportPlan) = balanceUpdater.whileIdle { replaceEverything(plan) }
+
+  private suspend fun replaceEverything(plan: ImportPlan) {
     val portfolio = plan.portfolio ?: RestoredPortfolio(emptyList(), emptyMap(), emptyList(), emptyList())
     try {
-      // Not while an update writes days for the portfolio being replaced.
-      balanceUpdater.whileIdle {
-        balance.replaceAll(portfolio.heldAssets, portfolio.holdings, portfolio.changes, portfolio.days)
-      }
+      balance.replaceAll(portfolio.heldAssets, portfolio.holdings, portfolio.changes, portfolio.days)
     } catch (e: Exception) {
       throw RestoreException(partly = false, e)
     }

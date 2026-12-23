@@ -19,6 +19,7 @@ import java.io.OutputStream
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -158,12 +159,15 @@ class BackupViewModel(
           state.update { it.copy(work = null, restore = RestoreStep.Ready(plan)) }
         }
       } catch (e: ExportFormatException) {
+        ensureActive()
         fail(e.message ?: "This file can't be restored")
       } catch (e: IOException) {
         Log.w(TAG, "Could not read the backup", e)
+        ensureActive()
         fail("Could not read the file")
       } catch (e: SecurityException) {
         Log.w(TAG, "Could not read the backup", e)
+        ensureActive()
         fail("Could not read the file")
       }
     }
@@ -179,8 +183,11 @@ class BackupViewModel(
         val plan = importer.plan(withContext(work) { backup.read(password) })
         state.update { it.copy(work = null, restore = RestoreStep.Ready(plan)) }
       } catch (_: BackupPasswordException) {
+        // A failure can arrive after Cancel; it must not bring the restore back.
+        ensureActive()
         state.update { it.copy(work = null, restore = RestoreStep.NeedsPassword(wrong = true)) }
       } catch (e: ExportFormatException) {
+        ensureActive()
         fail(e.message ?: "This file can't be restored")
       }
     }

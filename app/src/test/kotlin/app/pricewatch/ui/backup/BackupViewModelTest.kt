@@ -10,6 +10,7 @@ import app.pricewatch.testing.FakeCipher
 import app.pricewatch.testing.FakeHttp
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -125,6 +126,42 @@ class BackupViewModelTest {
 
     assertEquals(null, vm.uiState.value.restore)
     assertEquals(null, vm.uiState.value.work)
+  }
+
+  @Test
+  fun `a wrong password found after Cancel does not bring the restore back`() {
+    val files = Files()
+    val uri = Uri.parse("content://documents/protected.zip")
+    viewModel(phone().apply { watchlistStore.add(Assets.bitcoin) }, files).apply {
+      setProtect(true)
+      prepareSave("a long passphrase".toCharArray())
+      save(uri)
+    }
+    // The password check runs on its own thread and takes a moment (600,000 rounds).
+    val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    val other = phone()
+    val vm = BackupViewModel(other.exporter, other.importer, other.settingsStore, files, work = worker.asCoroutineDispatcher())
+    try {
+      vm.open(uri)
+      waitFor { vm.uiState.value.restore == RestoreStep.NeedsPassword() }
+
+      vm.unlock("guess".toCharArray())
+      Thread.sleep(50) // the check has started
+      vm.cancelRestore()
+      // Long enough for the check to finish and fail.
+      Thread.sleep(3_000)
+
+      assertEquals(null, vm.uiState.value.restore)
+      assertEquals(null, vm.uiState.value.work)
+    } finally {
+      worker.shutdown()
+    }
+  }
+
+  private fun waitFor(condition: () -> Boolean) {
+    val deadline = System.currentTimeMillis() + 10_000
+    while (!condition() && System.currentTimeMillis() < deadline) Thread.sleep(10)
+    assertTrue(condition())
   }
 
   @Test

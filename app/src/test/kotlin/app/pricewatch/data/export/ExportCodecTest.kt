@@ -198,6 +198,42 @@ class ExportCodecTest {
   }
 
   @Test
+  fun `the writer counts the manifest toward the total, as the reader does`() {
+    val file = sample()
+    val plain = entries(written(file))
+    val exact = plain.values.sumOf { it.size.toLong() }
+    // Room for every file but not the manifest: refused, and nothing written.
+    val tooSmall = BackupArchive.Limits(totalBytes = exact - 1)
+    val out = ByteArrayOutputStream()
+    assertTrue(refusal { BackupArchive.write(out, file, null, fastRounds, tooSmall) }.message!!.contains("too large"))
+    assertEquals(0, out.size())
+    // Exactly enough: written, and the reader with the same limits restores it.
+    val fits = BackupArchive.Limits(totalBytes = exact)
+    val bytes = ByteArrayOutputStream().also { BackupArchive.write(it, file, null, fastRounds, fits) }.toByteArray()
+    assertEquals(file, BackupArchive.open(ByteArrayInputStream(bytes), fits).read(null))
+  }
+
+  @Test
+  fun `a sealed part too large to restore leaves the output untouched`() {
+    // Random names do not compress, so the sealed zip is about as large as all files together.
+    val random = java.util.Random(7)
+    fun noise() = (1..3_000).map { "0123456789abcdef"[random.nextInt(16)] }.joinToString("")
+    val file =
+      sample().let {
+        it.copy(
+          watchlist = it.watchlist.copy(assets = listOf(ExportAsset("COINBASE", noise(), "a", "CRYPTO"))),
+          portfolio = it.portfolio!!.copy(heldAssets = listOf(ExportAsset("COINBASE", noise(), "b", "CRYPTO"))),
+        )
+      }
+    val largestFile = ExportCodec.encodeContents(file).values.maxOf { it.size }
+    // Each data file fits, the sealed zip of all of them does not.
+    val limits = BackupArchive.Limits(entryBytes = largestFile + 10)
+    val out = ByteArrayOutputStream()
+    assertTrue(refusal { BackupArchive.write(out, file, "a long passphrase".toCharArray(), fastRounds, limits) }.message!!.contains("too large"))
+    assertEquals(0, out.size())
+  }
+
+  @Test
   fun `a backup too large to restore is not written`() {
     val day = ExportBalanceDay("2026-12-01", "COINBASE|BTC-USD|Coinbase", 0.25, 71249.6, "USD", 17812.4, "USD")
     val huge = sample().let { it.copy(portfolio = it.portfolio!!.copy(balanceDays = List(200_000) { day })) }

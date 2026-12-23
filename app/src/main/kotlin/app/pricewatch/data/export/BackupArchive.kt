@@ -25,9 +25,9 @@ object BackupArchive {
    * keeps to them too, so every backup saved can be restored. Ten years of a 20-asset portfolio
    * come to about 15 MB.
    */
-  private const val MAX_ENTRY_BYTES = 32 * 1024 * 1024
-  private const val MAX_TOTAL_BYTES = 64 * 1024 * 1024
-  private const val MAX_ENTRIES = 64
+  internal class Limits(val entryBytes: Int = 32 * 1024 * 1024, val totalBytes: Long = 64L * 1024 * 1024, val entries: Int = 64)
+
+  private val DEFAULT_LIMITS = Limits()
 
   /** Names read from a zip; anything else, a path with folders in it say, is skipped. */
   private val DATA_FILE = Regex("[a-z0-9_-]{1,64}\\.json")
@@ -36,30 +36,37 @@ object BackupArchive {
    * Writes [file] to [out], sealed with [password] if one is given. [password] is cleared
    * afterwards. Blocking, and slow with a password: run it off the main thread.
    */
-  fun write(out: OutputStream, file: ExportFile, password: CharArray?, iterations: Int = BackupCrypto.ITERATIONS) {
-    try {
-      val contents = ExportCodec.encodeContents(file)
-      // Checked before anything is written: a backup the reader would refuse is not saved.
-      if (contents.values.any { it.size > MAX_ENTRY_BYTES } || contents.values.sumOf { it.size.toLong() } > MAX_TOTAL_BYTES) {
-        throw ExportFormatException("The backup would be too large to restore")
-      }
-      ZipOutputStream(out).use { zip ->
+  fun write(out: OutputStream, file: ExportFile, password: CharArray?, iterations: Int = BackupCrypto.ITERATIONS) =
+    write(out, file, password, iterations, DEFAULT_LIMITS)
+
+  internal fun write(out: OutputStream, file: ExportFile, password: CharArray?, iterations: Int, limits: Limits) {
+    // Everything is built and checked against the reader's limits before a byte is written: a
+    // backup the reader would refuse is not saved, and the output stays untouched.
+    val entries: Map<String, ByteArray> =
+      try {
+        val contents = ExportCodec.encodeContents(file)
         if (password == null) {
           val manifest = ExportCodec.encodeManifest(ExportCodec.manifestOf(file, contents.keys, encryption = null))
-          zip.add(ExportCodec.MANIFEST, manifest)
-          contents.forEach { (name, bytes) -> zip.add(name, bytes) }
+          mapOf(ExportCodec.MANIFEST to manifest) + contents
         } else {
+          // The inner zip is read with the same limits.
+          checkFits(contents, limits)
           val parameters = BackupCrypto.newParameters(iterations)
           val manifest = ExportCodec.encodeManifest(ExportCodec.manifestOf(file, contents.keys, parameters))
           // Compressed first: encrypted bytes do not compress.
           val sealed = BackupCrypto.seal(zipOf(contents), password, parameters, associated = manifest)
-          if (sealed.size > MAX_ENTRY_BYTES) throw ExportFormatException("The backup would be too large to restore")
-          zip.add(ExportCodec.MANIFEST, manifest)
-          zip.add(SEALED, sealed, compress = false)
+          mapOf(ExportCodec.MANIFEST to manifest, SEALED to sealed)
         }
+      } finally {
+        password?.fill('\u0000')
       }
-    } finally {
-      password?.fill('\u0000')
+    checkFits(entries, limits)
+    ZipOutputStream(out).use { zip -> entries.forEach { (name, bytes) -> zip.add(name, bytes, compress = name != SEALED) } }
+  }
+
+  private fun checkFits(entries: Map<String, ByteArray>, limits: Limits) {
+    if (entries.size > limits.entries || entries.values.any { it.size > limits.entryBytes } || entries.values.sumOf { it.size.toLong() } > limits.totalBytes) {
+      throw ExportFormatException("The backup would be too large to restore")
     }
   }
 
@@ -67,12 +74,14 @@ object BackupArchive {
    * Reads a backup's manifest and files; [Opened.read] then gives its data. Throws
    * [ExportFormatException].
    */
-  fun open(input: InputStream): Opened {
-    val entries = readZip(input, allowSealed = true)
+  fun open(input: InputStream): Opened = open(input, DEFAULT_LIMITS)
+
+  internal fun open(input: InputStream, limits: Limits): Opened {
+    val entries = readZip(input, allowSealed = true, limits)
     val manifestBytes = entries[ExportCodec.MANIFEST] ?: throw ExportFormatException("Not a PriceWatch backup")
     val manifest = ExportCodec.decodeManifest(manifestBytes)
     if (manifest.encryption != null && SEALED !in entries) throw ExportFormatException("The backup is damaged")
-    return Opened(manifest, manifestBytes, entries)
+    return Opened(manifest, manifestBytes, entries, limits)
   }
 
   /** A backup whose manifest has been read. */
@@ -80,6 +89,7 @@ object BackupArchive {
     val manifest: ExportManifest,
     private val manifestBytes: ByteArray,
     private val entries: Map<String, ByteArray>,
+    private val limits: Limits,
   ) {
     val needsPassword: Boolean
       get() = manifest.encryption != null
@@ -94,7 +104,7 @@ object BackupArchive {
         val encryption = manifest.encryption ?: return ExportCodec.decodeContents(manifest, entries - ExportCodec.MANIFEST - SEALED)
         if (password == null) throw BackupPasswordException()
         val plain = BackupCrypto.open(entries.getValue(SEALED), password, encryption, associated = manifestBytes)
-        return ExportCodec.decodeContents(manifest, readZip(ByteArrayInputStream(plain), allowSealed = false))
+        return ExportCodec.decodeContents(manifest, readZip(ByteArrayInputStream(plain), allowSealed = false, limits))
       } finally {
         password?.fill('\u0000')
       }
@@ -118,7 +128,7 @@ object BackupArchive {
     ByteArrayOutputStream().also { bytes -> ZipOutputStream(bytes).use { zip -> contents.forEach { (name, data) -> zip.add(name, data) } } }.toByteArray()
 
   /** The known entries of a zip, by name. Refuses duplicates and oversized files. */
-  private fun readZip(input: InputStream, allowSealed: Boolean): Map<String, ByteArray> {
+  private fun readZip(input: InputStream, allowSealed: Boolean, limits: Limits): Map<String, ByteArray> {
     val entries = LinkedHashMap<String, ByteArray>()
     var total = 0L
     var count = 0
@@ -126,15 +136,15 @@ object BackupArchive {
       ZipInputStream(input).use { zip ->
         while (true) {
           val entry = zip.nextEntry ?: break
-          if (++count > MAX_ENTRIES) throw ExportFormatException("The backup is damaged: too many files")
+          if (++count > limits.entries) throw ExportFormatException("The backup is damaged: too many files")
           val name = entry.name
           val known = !entry.isDirectory && (DATA_FILE.matches(name) || (allowSealed && name == SEALED))
           if (known && name in entries) throw ExportFormatException("The backup is damaged: $name appears twice")
           // Skipped entries are read through too, within the same limits: skipping one still
           // decompresses it.
-          val read = zip.readLimited(MAX_ENTRY_BYTES, keep = known)
+          val read = zip.readLimited(limits.entryBytes, keep = known)
           total += read.size
-          if (total > MAX_TOTAL_BYTES) throw ExportFormatException("The backup is too large")
+          if (total > limits.totalBytes) throw ExportFormatException("The backup is too large")
           if (known) entries[name] = read.bytes()
         }
       }

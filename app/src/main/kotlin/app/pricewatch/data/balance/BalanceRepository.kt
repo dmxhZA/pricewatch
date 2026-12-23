@@ -107,24 +107,30 @@ class BalanceRepository(
     changes: List<HoldingChangeRow>,
     days: List<BalanceDayRow>,
   ) {
-    // Changes not saved yet belong to the portfolio being replaced, but are only dropped once it is:
-    // if the replacement fails, the next save still writes them.
-    val (pendingChanges, pendingAssets) = synchronized(this) { unsaved.toMap() to unsavedAssets.toMap() }
     writer.call {
+      // In the write queue, so every save queued before this one has run, and every one queued
+      // after it runs on the restored portfolio. The changes still unsaved here belong to the
+      // portfolio being replaced; they are dropped only if the replacement succeeds, so a failed
+      // one leaves them for the next save.
+      val superseded = synchronized(this) { unsaved.toMap() to unsavedAssets.toMap() }
       holdingDao.replacePortfolio(
         assets.map { HeldAssetRow.of(it) },
         holdings.map { (id, quantity) -> HoldingRow(id, quantity) },
         changes,
         days,
       )
-    }
-    synchronized(this) {
-      pendingChanges.forEach { (key, change) -> if (unsaved[key] == change) unsaved.remove(key) }
-      pendingAssets.forEach { (id, row) -> if (unsavedAssets[id] == row) unsavedAssets.remove(id) }
-      _holdings.value = holdings
-      _changes.value = changes.sortedBy { it.effectiveDate }
-      _heldAssets.value = assets.associateBy { it.id }
-      _days.value = days.sortedBy { it.date }
+      synchronized(this) {
+        superseded.first.forEach { (key, change) -> if (unsaved[key] == change) unsaved.remove(key) }
+        superseded.second.forEach { (id, row) -> if (unsavedAssets[id] == row) unsavedAssets.remove(id) }
+        // Changes made while the replacement ran are saved by their own queued write; they show
+        // on top of the restored portfolio meanwhile.
+        val newer = unsaved.values.toList()
+        _holdings.value = newer.fold(holdings) { owned, c -> if (c.quantity == 0.0) owned - c.assetId else owned + (c.assetId to c.quantity) }
+        _changes.value =
+          (changes.filterNot { old -> newer.any { it.assetId == old.assetId && it.effectiveDate == old.effectiveDate } } + newer).sortedBy { it.effectiveDate }
+        _heldAssets.value = assets.associateBy { it.id } + unsavedAssets.mapValues { (_, row) -> row.toAsset() }
+        _days.value = days.sortedBy { it.date }
+      }
     }
   }
 
