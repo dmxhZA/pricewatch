@@ -107,11 +107,9 @@ class BalanceRepository(
     changes: List<HoldingChangeRow>,
     days: List<BalanceDayRow>,
   ) {
-    synchronized(this) {
-      // Changes not saved yet belong to the portfolio being replaced.
-      unsaved.clear()
-      unsavedAssets.clear()
-    }
+    // Changes not saved yet belong to the portfolio being replaced, but are only dropped once it is:
+    // if the replacement fails, the next save still writes them.
+    val (pendingChanges, pendingAssets) = synchronized(this) { unsaved.toMap() to unsavedAssets.toMap() }
     writer.call {
       holdingDao.replacePortfolio(
         assets.map { HeldAssetRow.of(it) },
@@ -121,6 +119,8 @@ class BalanceRepository(
       )
     }
     synchronized(this) {
+      pendingChanges.forEach { (key, change) -> if (unsaved[key] == change) unsaved.remove(key) }
+      pendingAssets.forEach { (id, row) -> if (unsavedAssets[id] == row) unsavedAssets.remove(id) }
       _holdings.value = holdings
       _changes.value = changes.sortedBy { it.effectiveDate }
       _heldAssets.value = assets.associateBy { it.id }

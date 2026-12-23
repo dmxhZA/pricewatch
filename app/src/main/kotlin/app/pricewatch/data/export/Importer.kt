@@ -15,6 +15,8 @@ import app.pricewatch.data.store.SettingsStore
 import app.pricewatch.data.store.WatchlistStore
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /** A backup turned into the app's types, ready to show and then apply. */
 data class ImportPlan(
@@ -46,6 +48,12 @@ data class RestoredPortfolio(
   val changes: List<HoldingChangeRow>,
   val days: List<BalanceDayRow>,
 )
+
+/**
+ * A restore that failed. With [partly] false nothing changed; otherwise the portfolio was already
+ * replaced when the watchlist or settings could not be saved, and restoring again completes it.
+ */
+class RestoreException(val partly: Boolean, cause: Throwable) : Exception(cause)
 
 /**
  * Restores backups. A watchlist backup adds the assets that are not listed yet and removes nothing;
@@ -80,41 +88,61 @@ class Importer(
   }
 
   /**
-   * Applies [plan]. Throws the database's exception if the portfolio cannot be saved; the watchlist
-   * and settings are then left as they were.
+   * Applies [plan], every part saved before it returns. Throws [RestoreException] if something
+   * cannot be saved. Runs to the end even if the caller is cancelled (the screen closed), so memory
+   * and storage never disagree.
    */
-  suspend fun apply(plan: ImportPlan) {
-    when (plan.scope) {
-      BackupScope.WATCHLIST -> {
-        // Onto an empty watchlist (a new phone), the backup's section order comes along.
-        val wasEmpty = watchlist.assets.value.isEmpty()
-        plan.newAssets.forEach { watchlist.add(it) }
-        if (wasEmpty && plan.sectionOrder.isNotEmpty()) settings.setSectionOrder(plan.sectionOrder)
-      }
-      BackupScope.ALL -> {
-        val portfolio = plan.portfolio ?: RestoredPortfolio(emptyList(), emptyMap(), emptyList(), emptyList())
-        // Not while an update writes days for the portfolio being replaced.
-        balanceUpdater.whileIdle {
-          balance.replaceAll(portfolio.heldAssets, portfolio.holdings, portfolio.changes, portfolio.days)
-        }
-        watchlist.replaceAll(plan.assets)
-        val restored = plan.settings
-        if (restored != null) {
-          settings.restore(
-            restored.autoRefreshSeconds,
-            restored.newsSource,
-            plan.sectionOrder,
-            restored.balanceCurrency,
-            restored.balanceUpdateHours,
-            restored.balanceParallelism,
-          )
-        } else if (plan.sectionOrder.isNotEmpty()) {
-          settings.setSectionOrder(plan.sectionOrder)
-        }
-        // Quotes and price history of assets no longer listed go; the rest download as usual.
-        repository.retainOnly(plan.assets.mapTo(HashSet()) { it.id })
+  suspend fun apply(plan: ImportPlan) =
+    withContext(NonCancellable) {
+      when (plan.scope) {
+        BackupScope.WATCHLIST -> restoreWatchlist(plan)
+        BackupScope.ALL -> restoreAll(plan)
       }
     }
+
+  private suspend fun restoreWatchlist(plan: ImportPlan) {
+    // Onto an empty watchlist (a new phone), the backup's section order comes along.
+    val wasEmpty = watchlist.assets.value.isEmpty()
+    val current = watchlist.assets.value
+    val added = plan.newAssets.filter { asset -> current.none { it.id == asset.id } }
+    try {
+      if (added.isNotEmpty()) watchlist.replaceAll(current + added)
+      if (wasEmpty && plan.sectionOrder.isNotEmpty()) settings.setSectionOrder(plan.sectionOrder)
+    } catch (e: Exception) {
+      throw RestoreException(partly = added.isNotEmpty(), e)
+    }
+  }
+
+  private suspend fun restoreAll(plan: ImportPlan) {
+    val portfolio = plan.portfolio ?: RestoredPortfolio(emptyList(), emptyMap(), emptyList(), emptyList())
+    try {
+      // Not while an update writes days for the portfolio being replaced.
+      balanceUpdater.whileIdle {
+        balance.replaceAll(portfolio.heldAssets, portfolio.holdings, portfolio.changes, portfolio.days)
+      }
+    } catch (e: Exception) {
+      throw RestoreException(partly = false, e)
+    }
+    try {
+      watchlist.replaceAll(plan.assets)
+      val restored = plan.settings
+      if (restored != null) {
+        settings.restore(
+          restored.autoRefreshSeconds,
+          restored.newsSource,
+          plan.sectionOrder,
+          restored.balanceCurrency,
+          restored.balanceUpdateHours,
+          restored.balanceParallelism,
+        )
+      } else if (plan.sectionOrder.isNotEmpty()) {
+        settings.setSectionOrder(plan.sectionOrder)
+      }
+    } catch (e: Exception) {
+      throw RestoreException(partly = true, e)
+    }
+    // Quotes and price history of assets no longer listed go; the rest download as usual.
+    repository.retainOnly(plan.assets.mapTo(HashSet()) { it.id })
   }
 
   private fun restoredSettings(file: ExportSettings, skipped: MutableList<String>): RestoredSettings {
@@ -170,13 +198,21 @@ class Importer(
     return if (section != null) asset.copy(group = section) else asset
   }
 
+  /**
+   * A date the portfolio can work with. Far-off ones (year -999999999 parses) would have the
+   * updater walk through every day since.
+   */
   private fun isDate(text: String): Boolean =
     try {
-      LocalDate.parse(text)
-      true
+      LocalDate.parse(text) in EARLIEST_DATE..LATEST_DATE
     } catch (_: DateTimeParseException) {
       false
     }
+
+  private companion object {
+    val EARLIEST_DATE: LocalDate = LocalDate.of(1970, 1, 1)
+    val LATEST_DATE: LocalDate = LocalDate.of(2200, 12, 31)
+  }
 
   private inline fun <reified E : Enum<E>> enumOrNull(name: String): E? = enumValues<E>().firstOrNull { it.name == name }
 }

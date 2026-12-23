@@ -38,8 +38,29 @@ class WatchlistStore(private val dao: AssetDao, private val writer: DbWriter) {
 
   fun remove(assetId: String) = update { list -> list.filterNot { it.id == assetId } }
 
-  /** Replaces the whole list, for restoring a backup; each asset once, in the given order. */
-  fun replaceAll(assets: List<Asset>) = update { assets.distinctBy { it.id } }
+  /**
+   * Replaces the whole list, for restoring a backup: each asset once, in the given order. The whole
+   * list is written, even if it equals the one in memory (whose save may have failed), and saved
+   * before returning; throws the database's exception if it cannot be.
+   */
+  suspend fun replaceAll(assets: List<Asset>) {
+    val saved =
+      synchronized(this) {
+        val list = assets.distinctBy { it.id }.inDisplayOrder()
+        _assets.value = list
+        // Queued under the lock, so a later change of the list is written after this one.
+        writer.enqueue {
+          try {
+            dao.replaceAll(list.mapIndexed { i, a -> AssetRow.of(a, i) })
+            needsFullWrite.set(false)
+          } catch (e: Exception) {
+            needsFullWrite.set(true)
+            throw e
+          }
+        }
+      }
+    saved.await()
+  }
 
   /** Moves the entry up (negative [offset]) or down within its group; stops at either end. */
   fun move(assetId: String, offset: Int) = update { list ->

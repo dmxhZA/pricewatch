@@ -164,9 +164,15 @@ class BackupRestoreTest {
         settings = ExportSettings(newsSource = "SOME_FEED", balanceCurrency = "XXX", autoRefreshSeconds = 60),
         portfolio =
           ExportPortfolio(
-            heldAssets = listOf(ExportAsset("SOME_FUTURE_EXCHANGE", "XYZ", "Xyz", "STOCK")),
+            heldAssets = listOf(ExportAsset("SOME_FUTURE_EXCHANGE", "XYZ", "Xyz", "STOCK"), ExportAsset("COINBASE", "BTC-USD", "Bitcoin", "CRYPTO", "Coinbase", "USD")),
             holdings = listOf(ExportHolding("SOME_FUTURE_EXCHANGE|XYZ|", 2.0)),
-            balanceDays = listOf(ExportBalanceDay("2026-12-01", "SOME_FUTURE_EXCHANGE|XYZ|", 2.0, 5.0, "USD", 10.0, "USD")),
+            holdingChanges = listOf(ExportHoldingChange("COINBASE|BTC-USD|Coinbase", "-999999999-01-01", 1.0)),
+            balanceDays =
+              listOf(
+                ExportBalanceDay("2026-12-01", "SOME_FUTURE_EXCHANGE|XYZ|", 2.0, 5.0, "USD", 10.0, "USD"),
+                // Parses, but the updater would walk every day since.
+                ExportBalanceDay("+999999999-12-31", "COINBASE|BTC-USD|Coinbase", 1.0, 5.0, "USD", 5.0, "USD"),
+              ),
           ),
       )
     val new = phone()
@@ -179,7 +185,8 @@ class BackupRestoreTest {
     assertEquals("USD", plan.settings!!.balanceCurrency)
     assertEquals(60, plan.settings!!.autoRefreshSeconds)
     assertTrue(plan.portfolio!!.holdings.isEmpty())
-    assertEquals("a past value stays", 1, plan.portfolio!!.days.size)
+    assertTrue("far-off dates are dropped", plan.portfolio!!.changes.isEmpty())
+    assertEquals("a past value stays, a far-off one goes", listOf("2026-12-01"), plan.portfolio!!.days.map { it.date })
     val skipped = plan.skipped.joinToString()
     listOf("SOME_FUTURE_EXCHANGE", "FAVOURITES", "SOME_FEED", "XXX", "holding").forEach { assertTrue("$it in: $skipped", skipped.contains(it)) }
   }

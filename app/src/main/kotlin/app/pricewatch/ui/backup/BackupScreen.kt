@@ -1,6 +1,7 @@
 package app.pricewatch.ui.backup
 
 import android.net.Uri
+import java.io.FileNotFoundException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -79,9 +80,10 @@ fun BackupRoute(onBack: () -> Unit) {
         container.settingsStore,
         object : BackupFiles {
           // "wt" truncates a file the user chose to overwrite.
-          override fun openOutput(uri: Uri) = checkNotNull(resolver.openOutputStream(uri, "wt")) { "No file at $uri" }
+          // Null when the app holding the document has just crashed: an I/O failure like any other.
+          override fun openOutput(uri: Uri) = resolver.openOutputStream(uri, "wt") ?: throw FileNotFoundException("No file at $uri")
 
-          override fun openInput(uri: Uri) = checkNotNull(resolver.openInputStream(uri)) { "No file at $uri" }
+          override fun openInput(uri: Uri) = resolver.openInputStream(uri) ?: throw FileNotFoundException("No file at $uri")
         },
       )
     }
@@ -167,7 +169,7 @@ private fun SaveSection(
   Row(
     Modifier.fillMaxWidth()
       .heightIn(min = 56.dp)
-      .toggleable(value = state.protect, role = Role.Switch, onValueChange = onProtectChange)
+      .toggleable(value = state.protect, enabled = state.work == null, role = Role.Switch, onValueChange = onProtectChange)
       .padding(horizontal = 16.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
@@ -179,7 +181,7 @@ private fun SaveSection(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
-    Switch(checked = state.protect, onCheckedChange = null)
+    Switch(checked = state.protect, onCheckedChange = null, enabled = state.work == null)
   }
   // Kept only while the screen is open: never saved with the screen's state.
   var password by remember { mutableStateOf("") }

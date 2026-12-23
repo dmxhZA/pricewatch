@@ -149,8 +149,8 @@ class ExportCodecTest {
     assertTrue(refusal { opened(zipOf(mapOf("photo.json" to "{}".encodeToByteArray()))) }.message!!.contains("Not a PriceWatch"))
     assertTrue(refusal { opened(resource("bad-duplicate.zip")) }.message!!.contains("appears twice"))
 
-    // A zip bomb: 21 MB of zeros packs into a few kilobytes.
-    val bomb = zipOf(mapOf("manifest.json" to written(sample()).let(::entries).getValue("manifest.json"), "watchlist.json" to ByteArray(21 * 1024 * 1024)))
+    // A zip bomb: 33 MB of zeros packs into a few kilobytes.
+    val bomb = zipOf(mapOf("manifest.json" to written(sample()).let(::entries).getValue("manifest.json"), "watchlist.json" to ByteArray(33 * 1024 * 1024)))
     assertTrue(bomb.size < 100_000)
     assertTrue(refusal { opened(bomb) }.message!!.contains("too large"))
 
@@ -158,6 +158,52 @@ class ExportCodecTest {
     val files = entries(written(sample()))
     assertTrue(refusal { opened(zipOf(files - "watchlist.json")).read(null) }.message!!.contains("no watchlist"))
     assertTrue(refusal { opened(zipOf(files + ("portfolio.json" to "{\"holdings\":[{\"oops\":1}]}".encodeToByteArray()))).read(null) }.message!!.contains("damaged"))
+  }
+
+  @Test
+  fun `skipped entries count toward the size limits too`() {
+    val files = entries(written(sample()))
+    // Skipping an entry still decompresses it; 40 MB of zeros packs into a few kilobytes.
+    val bomb = zipOf(files + ("ignored.bin" to ByteArray(40 * 1024 * 1024)))
+    assertTrue(refusal { opened(bomb) }.message!!.contains("too large"))
+  }
+
+  @Test
+  fun `an entry name that is not valid UTF-8 is refused, not a crash`() {
+    val bytes =
+      ByteArrayOutputStream()
+        .also { out ->
+          ZipOutputStream(out, Charsets.ISO_8859_1).use { zip ->
+            zip.putNextEntry(ZipEntry("caf\u00e9\u00ff.json"))
+            zip.write("{}".encodeToByteArray())
+            zip.closeEntry()
+          }
+        }
+        .toByteArray()
+    assertTrue(refusal { opened(bytes) }.message!!.contains("Not a PriceWatch"))
+  }
+
+  @Test
+  fun `an unknown file is skipped unread, even if it is not valid JSON`() {
+    val files = entries(written(sample()))
+    val withFuture = zipOf(files + ("future.json" to "{ not json".encodeToByteArray()))
+    assertEquals(sample().watchlist, opened(withFuture).read(null).watchlist)
+  }
+
+  @Test
+  fun `a full backup missing its portfolio or settings is refused, so restoring cannot wipe them`() {
+    val files = entries(written(sample()))
+    assertTrue(refusal { opened(zipOf(files - "portfolio.json")).read(null) }.message!!.contains("portfolio.json"))
+    assertTrue(refusal { opened(zipOf(files - "settings.json")).read(null) }.message!!.contains("settings.json"))
+  }
+
+  @Test
+  fun `a backup too large to restore is not written`() {
+    val day = ExportBalanceDay("2026-12-01", "COINBASE|BTC-USD|Coinbase", 0.25, 71249.6, "USD", 17812.4, "USD")
+    val huge = sample().let { it.copy(portfolio = it.portfolio!!.copy(balanceDays = List(200_000) { day })) }
+    val out = ByteArrayOutputStream()
+    assertTrue(refusal { BackupArchive.write(out, huge, null, fastRounds) }.message!!.contains("too large"))
+    assertEquals("nothing written", 0, out.size())
   }
 
   @Test

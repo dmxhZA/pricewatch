@@ -176,10 +176,11 @@ class SettingsStore(
   }
 
   /**
-   * Applies the settings of a restored backup in one go. The API key and this device's backup
-   * choices stay as they are.
+   * Applies the settings of a restored backup in one go, and saves them before returning. The API
+   * key and this device's backup choices stay as they are. Throws [java.io.IOException] if the
+   * settings file cannot be written; the new values still apply for this session.
    */
-  fun restore(
+  suspend fun restore(
     autoRefreshSeconds: Int,
     newsSource: NewsSource,
     sectionOrder: List<AssetGroup>,
@@ -199,7 +200,7 @@ class SettingsStore(
         balanceParallelism = parallelism,
       )
     }
-    preferences.update {
+    preferences.save {
       it.copy(
         autoRefreshSeconds = autoRefreshSeconds,
         newsSource = newsSource,
@@ -211,11 +212,11 @@ class SettingsStore(
     }
   }
 
-  /** Sets the section order alone, for a restored watchlist. */
-  fun setSectionOrder(order: List<AssetGroup>) {
+  /** Sets the section order alone, for a restored watchlist; saved before returning, see [restore]. */
+  suspend fun setSectionOrder(order: List<AssetGroup>) {
     val complete = AssetGroup.completeOrder(order)
     _settings.update { it.copy(sectionOrder = complete) }
-    preferences.update { it.copy(sectionOrder = complete) }
+    preferences.save { it.copy(sectionOrder = complete) }
   }
 
   fun setNewsSource(source: NewsSource) {

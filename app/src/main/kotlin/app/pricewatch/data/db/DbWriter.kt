@@ -4,6 +4,7 @@ import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 
@@ -38,7 +39,10 @@ class DbWriter(scope: CoroutineScope, ioDispatcher: CoroutineDispatcher) {
    * Runs [write] after every write submitted before it, and returns its result or throws its
    * exception: for work whose failure the caller must report, such as an import.
    */
-  suspend fun <T> call(write: () -> T): T {
+  suspend fun <T> call(write: () -> T): T = enqueue(write).await()
+
+  /** Queues [write] like [submit], with its outcome to wait for. */
+  fun <T> enqueue(write: () -> T): Deferred<T> {
     val result = CompletableDeferred<T>()
     queue.trySend {
       try {
@@ -47,7 +51,7 @@ class DbWriter(scope: CoroutineScope, ioDispatcher: CoroutineDispatcher) {
         result.completeExceptionally(e)
       }
     }
-    return result.await()
+    return result
   }
 
   private companion object {

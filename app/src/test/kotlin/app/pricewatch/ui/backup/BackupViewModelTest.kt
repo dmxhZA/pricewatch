@@ -11,6 +11,7 @@ import app.pricewatch.testing.FakeHttp
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -79,8 +80,51 @@ class BackupViewModelTest {
     assertEquals(listOf("Watchlist: 1 asset, 1 new"), ready.plan.summary())
 
     restoring.restore()
+    // The restore waits for the database, which writes on its own thread.
+    val deadline = System.currentTimeMillis() + 10_000
+    while (restoring.uiState.value.message == null && System.currentTimeMillis() < deadline) Thread.sleep(10)
     assertEquals("Added 1 asset to your watchlist", restoring.uiState.value.message)
     assertEquals(listOf(Assets.bitcoin.id), new.watchlistStore.assets.value.map { it.id })
+  }
+
+  @Test
+  fun `the password choice made when saving holds, whatever the switch does while the picker is open`() {
+    val files = Files()
+    val uri = Uri.parse("content://documents/protected.zip")
+    val vm = viewModel(phone().apply { watchlistStore.add(Assets.bitcoin) }, files)
+    vm.setProtect(true)
+
+    vm.prepareSave("a long passphrase".toCharArray())
+    vm.setProtect(false)
+    vm.save(uri)
+
+    val check = viewModel(phone(), files)
+    check.open(uri)
+    assertEquals(RestoreStep.NeedsPassword(), check.uiState.value.restore)
+  }
+
+  @Test
+  fun `cancelling while a password is checked does not bring the restore back`() {
+    val files = Files()
+    val uri = Uri.parse("content://documents/protected.zip")
+    viewModel(phone().apply { watchlistStore.add(Assets.bitcoin) }, files).apply {
+      setProtect(true)
+      prepareSave("a long passphrase".toCharArray())
+      save(uri)
+    }
+    val slow = StandardTestDispatcher(dispatcher.scheduler)
+    val other = phone()
+    val vm = BackupViewModel(other.exporter, other.importer, other.settingsStore, files, work = slow)
+    vm.open(uri)
+    dispatcher.scheduler.advanceUntilIdle()
+    assertEquals(RestoreStep.NeedsPassword(), vm.uiState.value.restore)
+
+    vm.unlock("a long passphrase".toCharArray())
+    vm.cancelRestore()
+    dispatcher.scheduler.advanceUntilIdle()
+
+    assertEquals(null, vm.uiState.value.restore)
+    assertEquals(null, vm.uiState.value.work)
   }
 
   @Test

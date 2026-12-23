@@ -136,6 +136,9 @@ object ExportCodec {
   const val SETTINGS = "settings.json"
   const val PORTFOLIO = "portfolio.json"
 
+  /** The data files this version reads. A format upgrade that renames one adds the old name here. */
+  private val DATA_FILES = setOf(WATCHLIST, SETTINGS, PORTFOLIO)
+
   private val json = Json {
     ignoreUnknownKeys = true
     encodeDefaults = true
@@ -182,16 +185,23 @@ object ExportCodec {
 
   /** Reads the data files of a backup whose manifest is [manifest]. Throws [ExportFormatException]. */
   fun decodeContents(manifest: ExportManifest, contents: Map<String, ByteArray>): ExportFile {
-    val parsed = contents.mapValues { (_, bytes) -> parse(bytes, "The backup is damaged") ?: throw ExportFormatException("The backup is damaged") }
+    // Only the files this version reads: an unknown one from a newer app is skipped unread.
+    val parsed =
+      contents.filterKeys { it in DATA_FILES }.mapValues { (_, bytes) ->
+        parse(bytes, "The backup is damaged") ?: throw ExportFormatException("The backup is damaged")
+      }
     // Each older version is upgraded one step at a time; version 1 is the current one.
     val upgraded = UPGRADES.drop(manifest.formatVersion - 1).fold(parsed) { files, step -> step(files) }
     val watchlist = upgraded[WATCHLIST] ?: throw ExportFormatException("The backup is damaged: it has no watchlist")
     val settings = upgraded[SETTINGS]?.let { decode(ExportSettings.serializer(), it) }
     val portfolio = upgraded[PORTFOLIO]?.let { decode(ExportPortfolio.serializer(), it) }
     // A scope from a newer app is read by what the backup holds.
-    val scope =
-      BackupScope.entries.firstOrNull { it.fileTag == manifest.scope }
-        ?: if (settings != null || portfolio != null) BackupScope.ALL else BackupScope.WATCHLIST
+    val known = BackupScope.entries.firstOrNull { it.fileTag == manifest.scope }
+    // A full backup replaces the portfolio and settings: without them it would wipe them.
+    if (known == BackupScope.ALL && (settings == null || portfolio == null)) {
+      throw ExportFormatException("The backup is damaged: it is missing ${if (portfolio == null) PORTFOLIO else SETTINGS}")
+    }
+    val scope = known ?: if (settings != null && portfolio != null) BackupScope.ALL else BackupScope.WATCHLIST
     return ExportFile(
       scope = scope,
       appVersion = manifest.appVersion,

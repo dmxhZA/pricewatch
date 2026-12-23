@@ -11,12 +11,14 @@ import app.pricewatch.data.export.ExportFormatException
 import app.pricewatch.data.export.Exporter
 import app.pricewatch.data.export.ImportPlan
 import app.pricewatch.data.export.Importer
+import app.pricewatch.data.export.RestoreException
 import app.pricewatch.data.store.SettingsStore
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,8 +64,16 @@ class BackupViewModel(
     MutableStateFlow(BackupUiState(scope = settings.settings.value.backupScope, protect = settings.settings.value.backupProtected))
   val uiState: StateFlow<BackupUiState> = state.asStateFlow()
 
-  /** The password of the backup about to be saved, between the file picker opening and returning. */
-  private var pendingPassword: CharArray? = null
+  /**
+   * The backup about to be saved, as chosen when Save was tapped, kept while the file picker is
+   * open: later changes on the screen do not apply to it.
+   */
+  private var pending: PendingSave? = null
+
+  private class PendingSave(val scope: BackupScope, val protect: Boolean, val password: CharArray?)
+
+  /** Opening, unlocking or restoring; cancelled when the user cancels the restore. */
+  private var restoreJob: Job? = null
 
   /** The backup being restored, once its manifest is read. */
   private var opened: BackupArchive.Opened? = null
@@ -80,36 +90,44 @@ class BackupViewModel(
 
   fun suggestedFileName(): String = exporter.fileName(state.value.scope)
 
-  /** Keeps [password] (null for none) for [save], which follows once the user picks where. */
+  /**
+   * Keeps the current choices and [password] (null for none) for [save], which follows once the
+   * user picks where.
+   */
   fun prepareSave(password: CharArray?) {
-    pendingPassword?.fill('\u0000')
-    pendingPassword = password
+    pending?.password?.fill('\u0000')
+    val protect = state.value.protect
+    pending = PendingSave(state.value.scope, protect, password.takeIf { protect })
+    if (!protect) password?.fill('\u0000')
   }
 
   /** Writes the backup to [uri]; null when the user closed the file picker. */
   fun save(uri: Uri?) {
-    val password = pendingPassword
-    pendingPassword = null
+    val choice = pending
+    pending = null
     if (uri == null) {
-      password?.fill('\u0000')
+      choice?.password?.fill('\u0000')
       return
     }
-    if (state.value.protect && password == null) {
+    if (choice == null || (choice.protect && choice.password == null)) {
       // The screen was recreated while the picker was open and the password is gone, on purpose.
       state.update { it.copy(message = "Enter the password again, then save") }
       return
     }
-    val scope = state.value.scope
-    val snapshot = exporter.snapshot(scope)
+    val password = choice.password
+    val snapshot = exporter.snapshot(choice.scope)
     state.update { it.copy(work = BackupWork.SAVING) }
     viewModelScope.launch {
       val message =
         try {
-          withContext(work) { files.openOutput(uri).use { BackupArchive.write(it, snapshot, password.takeIf { state.value.protect }) } }
-          when (scope) {
+          withContext(work) { files.openOutput(uri).use { BackupArchive.write(it, snapshot, password) } }
+          when (choice.scope) {
             BackupScope.WATCHLIST -> "Watchlist saved"
             BackupScope.ALL -> "Backup saved"
           }
+        } catch (e: ExportFormatException) {
+          Log.w(TAG, "Backup refused", e)
+          "Could not save the backup: ${e.message}"
         } catch (e: IOException) {
           Log.w(TAG, "Could not save the backup", e)
           "Could not save the backup. Try another place."
@@ -126,9 +144,10 @@ class BackupViewModel(
   /** Reads the backup at [uri]; null when the user closed the file picker. */
   fun open(uri: Uri?) {
     if (uri == null) return
+    restoreJob?.cancel()
     opened = null
     state.update { it.copy(work = BackupWork.OPENING, restore = null) }
-    viewModelScope.launch {
+    restoreJob = viewModelScope.launch {
       try {
         val backup = withContext(work) { files.openInput(uri).use(BackupArchive::open) }
         opened = backup
@@ -153,8 +172,9 @@ class BackupViewModel(
   /** Opens the protected backup with [password], which is cleared afterwards. */
   fun unlock(password: CharArray) {
     val backup = opened ?: return password.fill('\u0000')
+    restoreJob?.cancel()
     state.update { it.copy(work = BackupWork.OPENING) }
-    viewModelScope.launch {
+    restoreJob = viewModelScope.launch {
       try {
         val plan = importer.plan(withContext(work) { backup.read(password) })
         state.update { it.copy(work = null, restore = RestoreStep.Ready(plan)) }
@@ -170,6 +190,7 @@ class BackupViewModel(
   fun restore() {
     val plan = (state.value.restore as? RestoreStep.Ready)?.plan ?: return
     state.update { it.copy(work = BackupWork.RESTORING) }
+    // Not cancelled by Cancel: once confirmed, a restore runs to the end (see Importer.apply).
     viewModelScope.launch {
       val message =
         try {
@@ -183,18 +204,23 @@ class BackupViewModel(
               }
             BackupScope.ALL -> "Backup restored"
           }
-        } catch (e: Exception) {
+        } catch (e: RestoreException) {
           Log.w(TAG, "Could not restore the backup", e)
-          "Could not restore the backup. Nothing was changed."
+          if (e.partly) "Only part of the backup was restored. Restore it again to finish."
+          else "Could not restore the backup. Nothing was changed."
         }
       opened = null
       state.update { it.copy(work = null, restore = null, message = message) }
     }
   }
 
+  /** Closes the restore; an open or unlock still running is dropped. A confirmed restore is not. */
   fun cancelRestore() {
+    if (state.value.work == BackupWork.RESTORING) return
+    restoreJob?.cancel()
+    restoreJob = null
     opened = null
-    state.update { it.copy(restore = null) }
+    state.update { it.copy(work = null, restore = null) }
   }
 
   fun messageShown() = state.update { it.copy(message = null) }
@@ -205,7 +231,7 @@ class BackupViewModel(
   }
 
   override fun onCleared() {
-    pendingPassword?.fill('\u0000')
+    pending?.password?.fill('\u0000')
   }
 
   private companion object {
