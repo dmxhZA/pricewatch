@@ -108,7 +108,8 @@ class Importer(
       // first: once the list is filled, a retry would no longer see it empty.
       if (current.isEmpty() && plan.sectionOrder.isNotEmpty()) settings.setSectionOrder(plan.sectionOrder)
     } catch (e: Exception) {
-      throw RestoreException(partly = false, e)
+      // The new order already shows; only saving it failed, and a retry saves it.
+      throw RestoreException(partly = true, e)
     }
     try {
       // The whole list is written even when nothing is new: a retry after a failed write must

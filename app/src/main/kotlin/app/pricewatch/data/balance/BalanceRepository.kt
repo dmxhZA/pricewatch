@@ -121,7 +121,10 @@ class BalanceRepository(
       )
       synchronized(this) {
         superseded.first.forEach { (key, change) -> if (unsaved[key] == change) unsaved.remove(key) }
-        superseded.second.forEach { (id, row) -> if (unsavedAssets[id] == row) unsavedAssets.remove(id) }
+        // An asset stays while a newer change of it is still to be saved: that save needs its row.
+        superseded.second.forEach { (id, row) ->
+          if (unsavedAssets[id] == row && unsaved.keys.none { it.first == id }) unsavedAssets.remove(id)
+        }
         // Changes made while the replacement ran are saved by their own queued write; they show
         // on top of the restored portfolio meanwhile.
         val newer = unsaved.values.toList()

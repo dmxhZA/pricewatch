@@ -1,6 +1,15 @@
 package app.pricewatch.data.export
 
 import android.database.sqlite.SQLiteFullException
+import androidx.test.core.app.ApplicationProvider
+import app.pricewatch.AppContainer
+import app.pricewatch.data.source.HttpResponse
+import app.pricewatch.testing.FakeCipher
+import app.pricewatch.testing.FakeHttp
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import app.pricewatch.data.balance.BalanceRepository
 import app.pricewatch.data.db.AssetDao
 import app.pricewatch.data.db.AssetRow
@@ -80,6 +89,76 @@ class RestoreWritesTest {
     assertEquals(expected, db.holdings().all().associate { it.assetId to it.quantity })
     assertEquals(setOf(Assets.bitcoin.id, Assets.apple.id), db.holdings().heldAssets().mapTo(HashSet()) { it.id })
     assertEquals(setOf(Assets.bitcoin.id, Assets.apple.id), balance.heldAssets.value.keys)
+  }
+
+  @Test
+  fun `a newer change of an asset whose earlier save failed keeps the asset through a replacement`() = runTest {
+    val db = openDatabase(folder.root)
+    val dao = ScriptedHoldingDao(db.holdings())
+    val writer = DbWriter(backgroundScope, StandardTestDispatcher(testScheduler))
+    val clock = { today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }
+    val balance = BalanceRepository(dao, db.balance(), writer, clock, zone = { ZoneOffset.UTC })
+    dao.failing = true
+    balance.setHolding(Assets.ether, 5.0)
+    runCurrent()
+    dao.failing = false
+    // The same asset again, while a backup without it is restored.
+    dao.duringReplace = { balance.setHolding(Assets.ether, 7.0) }
+
+    val restore = async { balance.replaceAll(listOf(Assets.bitcoin), mapOf(Assets.bitcoin.id to 0.5), emptyList(), emptyList()) }
+    runCurrent()
+    restore.await()
+    runCurrent()
+
+    assertEquals(7.0, db.holdings().all().single { it.assetId == Assets.ether.id }.quantity, 0.0)
+    assertTrue(db.holdings().heldAssets().any { it.id == Assets.ether.id })
+    assertTrue(Assets.ether.id in balance.heldAssets.value)
+    assertEquals(7.0, balance.holdings.value[Assets.ether.id])
+  }
+
+  private fun phone(dir: File = folder.newFolder()) =
+    AppContainer(ApplicationProvider.getApplicationContext(), dir, http = FakeHttp { HttpResponse(503, "") }, cipher = FakeCipher())
+
+  private val watchlistBackup =
+    ExportFile(
+      BackupScope.WATCHLIST,
+      watchlist = ExportWatchlist(listOf(Assets.bitcoin.toExport()), sectionOrder = listOf("STOCKS", "CRYPTO")),
+    )
+
+  @Test
+  fun `a watchlist restore whose save failed is completed by restoring again`() = runBlocking {
+    val phone = phone()
+    val dao = FlakyAssetDao(phone.database.assets())
+    val store = WatchlistStore(dao, DbWriter(CoroutineScope(Dispatchers.IO), Dispatchers.IO))
+    val importer = Importer(store, phone.settingsStore, phone.balance, phone.balanceUpdater, phone.repository)
+    val plan = importer.plan(watchlistBackup)
+
+    dao.failing = true
+    val failure = runCatching { importer.apply(plan) }.exceptionOrNull()
+    assertTrue("reported as partly done", (failure as RestoreException).partly)
+    assertTrue(phone.database.assets().all().isEmpty())
+
+    dao.failing = false
+    importer.apply(importer.plan(watchlistBackup))
+    assertEquals(listOf(Assets.bitcoin.id), phone.database.assets().all().map { it.id })
+  }
+
+  @Test
+  fun `a section order whose save failed is completed by restoring again`() = runBlocking {
+    val dir = folder.newFolder()
+    // A folder where the settings file belongs: the file cannot be written.
+    val blocker = File(dir, "settings.json").apply { mkdirs() }
+    File(blocker, "in-the-way").writeText("x")
+    val phone = phone(dir)
+
+    val failure = runCatching { phone.importer.apply(phone.importer.plan(watchlistBackup)) }.exceptionOrNull()
+    assertTrue("the order shows, so this is not 'nothing changed'", (failure as RestoreException).partly)
+    assertTrue("the watchlist waits for the order", phone.watchlistStore.assets.value.isEmpty())
+
+    blocker.deleteRecursively()
+    phone.importer.apply(phone.importer.plan(watchlistBackup))
+    assertEquals(listOf(Assets.bitcoin.id), phone.database.assets().all().map { it.id })
+    assertTrue(File(dir, "settings.json").readText().contains("STOCKS"))
   }
 
   /** Fails whole-list writes while [failing]. */

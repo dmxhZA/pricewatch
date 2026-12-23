@@ -137,19 +137,40 @@ class BackupViewModelTest {
       prepareSave("a long passphrase".toCharArray())
       save(uri)
     }
-    // The password check runs on its own thread and takes a moment (600,000 rounds).
-    val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    // The password check runs on its own thread; the test watches that thread to cancel while the
+    // key derivation is running, and a latch marks when the task, its outcome handled, has ended.
+    var thread: Thread? = null
+    val worker = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r).also { thread = it } }
+    val finished = java.util.concurrent.CountDownLatch(1)
+    var watching = false
+    val work =
+      java.util.concurrent.Executor { task ->
+        val watched = watching
+        worker.execute {
+          task.run()
+          if (watched) finished.countDown()
+        }
+      }
+    // Results are posted to the main thread, as on a phone, instead of resuming in place: that is
+    // where an exception can overtake the cancellation.
+    val main = StandardTestDispatcher()
+    Dispatchers.setMain(main)
+    fun waitOnMain(condition: () -> Boolean) = waitFor {
+      main.scheduler.advanceUntilIdle()
+      condition()
+    }
     val other = phone()
-    val vm = BackupViewModel(other.exporter, other.importer, other.settingsStore, files, work = worker.asCoroutineDispatcher())
+    val vm = BackupViewModel(other.exporter, other.importer, other.settingsStore, files, work = work.asCoroutineDispatcher())
     try {
       vm.open(uri)
-      waitFor { vm.uiState.value.restore == RestoreStep.NeedsPassword() }
+      waitOnMain { vm.uiState.value.restore == RestoreStep.NeedsPassword() }
 
+      watching = true
       vm.unlock("guess".toCharArray())
-      Thread.sleep(50) // the check has started
+      waitOnMain { thread?.stackTrace?.any { it.className.endsWith("BackupCrypto") } == true }
       vm.cancelRestore()
-      // Long enough for the check to finish and fail.
-      Thread.sleep(3_000)
+      assertTrue("the check failed", finished.await(30, java.util.concurrent.TimeUnit.SECONDS))
+      main.scheduler.advanceUntilIdle() // its outcome reaches the main thread
 
       assertEquals(null, vm.uiState.value.restore)
       assertEquals(null, vm.uiState.value.work)
