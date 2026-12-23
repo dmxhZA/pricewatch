@@ -116,6 +116,30 @@ class RestoreWritesTest {
     assertEquals(7.0, balance.holdings.value[Assets.ether.id])
   }
 
+  @Test
+  fun `the same amount entered again during a replacement is saved, not taken for the dropped one`() = runTest {
+    val db = openDatabase(folder.root)
+    val dao = ScriptedHoldingDao(db.holdings())
+    val writer = DbWriter(backgroundScope, StandardTestDispatcher(testScheduler))
+    val clock = { today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }
+    val balance = BalanceRepository(dao, db.balance(), writer, clock, zone = { ZoneOffset.UTC })
+    dao.failing = true
+    balance.setHolding(Assets.ether, 5.0)
+    runCurrent()
+    dao.failing = false
+    // The same value as the failed edit, submitted again while a backup without Ether is restored.
+    dao.duringReplace = { balance.setHolding(Assets.ether, 5.0) }
+
+    val restore = async { balance.replaceAll(listOf(Assets.bitcoin), mapOf(Assets.bitcoin.id to 0.5), emptyList(), emptyList()) }
+    runCurrent()
+    restore.await()
+    runCurrent()
+
+    assertEquals(5.0, db.holdings().all().single { it.assetId == Assets.ether.id }.quantity, 0.0)
+    assertTrue(db.holdings().heldAssets().any { it.id == Assets.ether.id })
+    assertEquals(5.0, balance.holdings.value[Assets.ether.id])
+  }
+
   private fun phone(dir: File = folder.newFolder()) =
     AppContainer(ApplicationProvider.getApplicationContext(), dir, http = FakeHttp { HttpResponse(503, "") }, cipher = FakeCipher())
 

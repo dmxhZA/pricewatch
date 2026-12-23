@@ -52,8 +52,14 @@ class BalanceRepository(
   val days: StateFlow<List<BalanceDayRow>> = _days.asStateFlow()
 
   /** Changes not saved yet, by asset and date; a failed save keeps them here for the next one. */
-  private val unsaved = LinkedHashMap<Pair<String, String>, HoldingChangeRow>()
-  private val unsavedAssets = LinkedHashMap<String, HeldAssetRow>()
+  private val unsaved = LinkedHashMap<Pair<String, String>, Pending<HoldingChangeRow>>()
+  private val unsavedAssets = LinkedHashMap<String, Pending<HeldAssetRow>>()
+
+  /**
+   * One submission waiting to be saved. Compared by identity, so a later submission of the same
+   * values is still a different one: it is not taken for an earlier one that was saved or dropped.
+   */
+  private class Pending<T>(val value: T)
 
   /**
    * The currency the recorded history is in: the balance currency when it was recorded or last
@@ -78,8 +84,8 @@ class BalanceRepository(
       // A second change on the same day replaces the first.
       _changes.update { list -> list.filterNot { it.assetId == asset.id && it.effectiveDate == change.effectiveDate } + change }
       _heldAssets.update { it + (asset.id to asset) }
-      unsaved[asset.id to change.effectiveDate] = change
-      unsavedAssets[asset.id] = HeldAssetRow.of(asset)
+      unsaved[asset.id to change.effectiveDate] = Pending(change)
+      unsavedAssets[asset.id] = Pending(HeldAssetRow.of(asset))
     }
     writer.submit(::saveUnsaved)
   }
@@ -88,11 +94,11 @@ class BalanceRepository(
   private fun saveUnsaved() {
     val (changes, assets) = synchronized(this) { unsaved.toMap() to unsavedAssets.toMap() }
     if (changes.isEmpty()) return
-    holdingDao.save(assets.values.toList(), changes.values.toList())
+    holdingDao.save(assets.values.map { it.value }, changes.values.map { it.value })
     synchronized(this) {
       // Only what was saved; a newer change made meanwhile stays for the next save.
-      changes.forEach { (key, change) -> if (unsaved[key] == change) unsaved.remove(key) }
-      assets.forEach { (id, row) -> if (unsavedAssets[id] == row) unsavedAssets.remove(id) }
+      changes.forEach { (key, change) -> if (unsaved[key] === change) unsaved.remove(key) }
+      assets.forEach { (id, row) -> if (unsavedAssets[id] === row) unsavedAssets.remove(id) }
     }
   }
 
@@ -120,18 +126,18 @@ class BalanceRepository(
         days,
       )
       synchronized(this) {
-        superseded.first.forEach { (key, change) -> if (unsaved[key] == change) unsaved.remove(key) }
+        superseded.first.forEach { (key, change) -> if (unsaved[key] === change) unsaved.remove(key) }
         // An asset stays while a newer change of it is still to be saved: that save needs its row.
         superseded.second.forEach { (id, row) ->
-          if (unsavedAssets[id] == row && unsaved.keys.none { it.first == id }) unsavedAssets.remove(id)
+          if (unsavedAssets[id] === row && unsaved.keys.none { it.first == id }) unsavedAssets.remove(id)
         }
         // Changes made while the replacement ran are saved by their own queued write; they show
         // on top of the restored portfolio meanwhile.
-        val newer = unsaved.values.toList()
+        val newer = unsaved.values.map { it.value }
         _holdings.value = newer.fold(holdings) { owned, c -> if (c.quantity == 0.0) owned - c.assetId else owned + (c.assetId to c.quantity) }
         _changes.value =
           (changes.filterNot { old -> newer.any { it.assetId == old.assetId && it.effectiveDate == old.effectiveDate } } + newer).sortedBy { it.effectiveDate }
-        _heldAssets.value = assets.associateBy { it.id } + unsavedAssets.mapValues { (_, row) -> row.toAsset() }
+        _heldAssets.value = assets.associateBy { it.id } + unsavedAssets.mapValues { (_, row) -> row.value.toAsset() }
         _days.value = days.sortedBy { it.date }
       }
     }
