@@ -268,6 +268,18 @@ class PriceHistoryTest {
   }
 
   @Test
+  fun `daily bars for the portfolio reach back past the tier's first download`() = runTest {
+    val f = Fixture(this)
+    f.history.sync(Assets.bitcoin, Resolution.D1)
+    val from = (start - Resolution.D1.initialMillis - 30 * day) / day * day
+
+    val daily = f.history.daily(Assets.bitcoin, from)
+    assertEquals(from, f.crypto.asked.last().second)
+    assertEquals(from, daily.candles.first().timeMillis)
+    assertEquals(from, f.stored(Assets.bitcoin, Resolution.D1).first().startMillis)
+  }
+
+  @Test
   fun `an asset not on the watchlist gets its daily bars without keeping them`() = runTest {
     val f = Fixture(this)
     f.listed = false

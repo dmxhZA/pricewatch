@@ -171,7 +171,8 @@ class PriceHistory(
       // Daily bars are downloaded in full again about once a week, to pick up corrections (splits).
       val full = lastBar == null || (resolution == Resolution.D1 && now - (state?.fullAtMillis ?: 0) >= FULL_REFRESH_MILLIS)
       val incremental = if (full) now - resolution.initialMillis else maxOf(lastBar!!, oldestUseful)
-      val from = fromMillis?.let { minOf(incremental, maxOf(it, now - resolution.initialMillis)) } ?: incremental
+      // The portfolio may need days older than the tier's first download: it reaches back as far as asked.
+      val from = fromMillis?.let { minOf(incremental, it) } ?: incremental
       val source = sources[asset.provider] ?: throw DataException(ErrorKind.SERVER, "No source for ${asset.provider}")
       val bars = source.bars(asset, resolution, from)
       val rows = bars.candles.map { PriceBarRow.of(asset.id, resolution, it) }
