@@ -52,5 +52,10 @@ class ExportCodecTest {
     assertTrue(refused("""{"format":"something-else","formatVersion":1}""").contains("Not a PriceWatch"))
     assertTrue(refused("not json at all").contains("Not a PriceWatch"))
     assertTrue(refused("""{"format":"pricewatch","formatVersion":1,"holdings":[{"oops":1}]}""").contains("damaged"))
+    // A header of the wrong type, or a version below the first.
+    assertTrue(refused("""{"format":{},"formatVersion":1}""").contains("Not a PriceWatch"))
+    assertTrue(refused("""{"format":"pricewatch","formatVersion":[]}""").contains("no format version"))
+    assertTrue(refused("""{"format":"pricewatch","formatVersion":0}""").contains("invalid format version"))
+    assertTrue(refused("""{"format":"pricewatch","formatVersion":${Int.MIN_VALUE}}""").contains("invalid format version"))
   }
 }

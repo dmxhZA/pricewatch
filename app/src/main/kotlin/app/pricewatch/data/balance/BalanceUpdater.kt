@@ -4,8 +4,8 @@ import android.database.SQLException
 import app.pricewatch.data.db.BalanceDao
 import app.pricewatch.data.db.BalanceDayRow
 import app.pricewatch.data.db.HoldingChangeRow
+import app.pricewatch.data.history.DailyBars
 import app.pricewatch.data.history.PriceHistory
-import app.pricewatch.data.history.Resolution
 import app.pricewatch.data.model.Asset
 import app.pricewatch.data.model.Candle
 import app.pricewatch.data.model.DataException
@@ -97,20 +97,26 @@ class BalanceUpdater(
           coroutineScope {
             toPrice.map { asset -> async { asset to runCatchingData { permits.withPermit { closesOf(asset, fetchFrom) } } } }.awaitAll()
           }
-        // An empty answer values nothing; it must not replace what was recorded.
-        val fetched = results.mapNotNull { (asset, result) -> result.getOrNull()?.takeIf { it.isNotEmpty() }?.let { asset to it } }
+        // No bars at all values nothing; that must not replace what was recorded.
+        val fetched = results.mapNotNull { (asset, result) -> result.getOrNull()?.takeIf { it.candles.isNotEmpty() }?.let { asset to it } }
         val failed = toPrice.filter { asset -> fetched.none { it.first == asset } }.toMutableList()
-        // An answer that starts after a day which had a price before is incomplete: keep what is
-        // recorded and try again, rather than turning that day unknown.
+        // A day recorded with a price but not settled (still running when recorded, or held in a
+        // different amount since) is only settled by a fresh answer. If the provider's answer starts
+        // after it, the stored close may be an unfinished one: keep what is recorded and try again.
         val partial =
-          fetched.filter { (asset, candles) ->
-            val firstBar = candles.minOf { dateOf(it.timeMillis) }
+          fetched.filter { (asset, bars) ->
+            val freshFrom = bars.freshFromMillis?.let(::dateOf)
             days.any { day ->
-              day.isBefore(firstBar) && held.on(asset.id, day) > 0.0 && (recordedRows[day.toString() to asset.id]?.close ?: 0.0) > 0.0
+              val row = recordedRows[day.toString() to asset.id]
+              (freshFrom == null || day.isBefore(freshFrom)) &&
+                held.on(asset.id, day) > 0.0 &&
+                row != null &&
+                row.close > 0.0 &&
+                !done(row, held, today)
             }
           }
         failed += partial.map { it.first }
-        val usable = fetched - partial.toSet()
+        val usable = (fetched - partial.toSet()).map { (asset, bars) -> asset to bars.candles }
 
         val base = balance.historyCurrency(settings().balanceCurrency)
         fun foreign(asset: Asset) = (ExchangeRates.normalize(asset.currency) ?: base) != base
@@ -206,22 +212,13 @@ class BalanceUpdater(
     }
 
   /**
-   * Daily bars from [from] on: the history is brought up to date first (unless it just was), so
-   * charts and the portfolio share one download. A failed sync fails the asset, rather than valuing
-   * days with closes that may be missing.
+   * Daily bars from [from] on. The provider is always asked, from [from] on: the days being
+   * recorded include today's, whose close is still moving, and days whose price came late. The
+   * answer goes into the stored history, so charts and the portfolio share one download. A failed
+   * request fails the asset, rather than valuing days with closes that may be missing.
    */
-  private suspend fun closesOf(asset: Asset, from: LocalDate): List<Candle> {
-    // Always asked: the days being recorded include today's, whose close is still moving.
-    history.sync(asset, Resolution.D1, force = true)
-    val fromMillis = from.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-    return withContext(ioDispatcher) {
-      try {
-        history.storedDaily(asset, fromMillis)
-      } catch (e: SQLException) {
-        throw DataException(ErrorKind.SERVER, "Could not read price history", e)
-      }
-    }
-  }
+  private suspend fun closesOf(asset: Asset, from: LocalDate): DailyBars =
+    history.daily(asset, from.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
 
   private inline fun <T> runCatchingData(block: () -> T): Result<T> =
     try {

@@ -13,8 +13,8 @@ import app.pricewatch.data.model.ErrorKind
 import app.pricewatch.data.model.Provider
 import app.pricewatch.data.source.MarketDataSource
 import java.time.ZoneId
-import java.util.concurrent.ConcurrentHashMap
 import java.time.ZoneOffset
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -25,8 +25,17 @@ data class Chart(
   val candles: List<Candle>,
   /** Set when the provider could not be asked just now: the bars are what was stored before. */
   val offline: DataException? = null,
-  /** When this tier was last brought up to date; null if never. */
-  val checkedAtMillis: Long? = null,
+)
+
+/** Daily bars for the portfolio. */
+class DailyBars(
+  /** Oldest first, with the last stored bar before the asked start. */
+  val candles: List<Candle>,
+  /**
+   * Where the provider's answer began, just now; bars before it are what was stored earlier. Null
+   * when the answer was empty.
+   */
+  val freshFromMillis: Long?,
 )
 
 /**
@@ -41,10 +50,35 @@ class PriceHistory(
   private val writer: DbWriter,
   private val ioDispatcher: CoroutineDispatcher,
   private val clock: () -> Long = System::currentTimeMillis,
+  /** Whether an asset is on the watchlist; only those keep a history. */
+  private val isListed: (String) -> Boolean = { true },
 ) {
   private val sources: Map<Provider, MarketDataSource> = sources.associateBy { it.provider }
   /** One sync at a time per asset and tier; different assets sync in parallel. */
   private val locks = ConcurrentHashMap<Pair<String, Resolution>, Mutex>()
+
+  /**
+   * Removals of each asset, so a sync that overlaps one keeps nothing: its reads may predate the
+   * deletion, and an increment stored on top of an emptied tier would leave it with a gap.
+   */
+  private class Removals {
+    /** Bumped by every [forget]. */
+    var generation = 0
+    /** Deletions submitted and not done yet; while any is, stored bars count as gone. */
+    var pending = 0
+  }
+
+  private val removals = ConcurrentHashMap<String, Removals>()
+
+  private fun removalsOf(assetId: String) = removals.getOrPut(assetId) { Removals() }
+
+  /** What one sync downloaded, and whether it was stored. */
+  private class Download(
+    val candles: List<Candle>,
+    /** False when the asset was removed meanwhile, or the write failed ([failure]). */
+    val kept: Boolean,
+    val failure: DataException? = null,
+  )
 
   /**
    * The bars for [range], from what is stored after bringing its tier up to date if that is due.
@@ -53,23 +87,37 @@ class PriceHistory(
    */
   suspend fun chart(asset: Asset, range: ChartRange): Chart {
     val resolution = resolutionFor(range)
-    val failure =
+    var download: Download? = null
+    val offline =
       try {
-        sync(asset, resolution)
+        download = download(asset, resolution, force = false, fromMillis = null)
         null
       } catch (e: DataException) {
         e
       }
-    val state = withContext(ioDispatcher) { readOrNull { dao.sync(asset.id, resolution) } }
-    val stored = withContext(ioDispatcher) { readOrNull { dao.bars(asset.id, resolution, clock() - spanOf(range)) }.orEmpty() }
-    if (stored.isEmpty() && failure != null) throw failure
-    var candles = stored.map { it.toCandle() }
+    val span = spanOf(range)
+    val (state, stored) =
+      withContext(ioDispatcher) {
+        readOrNull {
+          // Offline, the range reaches back from the end of the newest stored bar, however old it is.
+          val end =
+            if (offline == null) clock()
+            else dao.lastBarMillis(asset.id, resolution)?.let { minOf(clock(), it + resolution.barMillis) } ?: clock()
+          dao.sync(asset.id, resolution) to dao.bars(asset.id, resolution, end - span).map { it.toCandle() }
+        } ?: (null to emptyList())
+      }
+    // Bars downloaded but not stored are shown anyway, after the stored ones they did not replace.
+    val unsaved = download?.takeUnless { it.kept }?.candles.orEmpty()
+    var candles =
+      if (unsaved.isEmpty()) stored
+      else stored.filter { it.timeMillis < unsaved.first().timeMillis } + unsaved.filter { it.timeMillis >= clock() - span }
+    if (candles.isEmpty()) (offline ?: download?.failure)?.let { throw it }
     if (range == ChartRange.DAY) {
       // A trading day is a calendar day where the exchange is, not in UTC.
       val zone = state?.exchangeZone?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneOffset.UTC
       candles = latestSession(candles, asset.type, zone)
     }
-    return Chart(candles, failure, state?.checkedAtMillis)
+    return Chart(candles, offline)
   }
 
   /**
@@ -78,20 +126,52 @@ class PriceHistory(
    * or the answer cannot be stored.
    */
   suspend fun sync(asset: Asset, resolution: Resolution, force: Boolean = false) {
+    download(asset, resolution, force, fromMillis = null)?.failure?.let { throw it }
+  }
+
+  /**
+   * [asset]'s daily bars from [fromMillis] on, and the last one before it, after asking the provider
+   * for everything since [fromMillis] (and since the last stored bar), so a late price is picked up.
+   * An asset no longer listed gets the answer without keeping it. Throws [DataException].
+   */
+  suspend fun daily(asset: Asset, fromMillis: Long): DailyBars {
+    val download = download(asset, Resolution.D1, force = true, fromMillis = fromMillis) ?: error("A forced sync always downloads")
+    download.failure?.let { throw it }
+    val freshFrom = download.candles.minOfOrNull { it.timeMillis }
+    if (!download.kept) return DailyBars(download.candles.filter { it.timeMillis >= fromMillis }.sortedBy { it.timeMillis }, freshFrom)
+    val candles =
+      withContext(ioDispatcher) {
+        try {
+          val earlier = dao.barBefore(asset.id, Resolution.D1, fromMillis)
+          listOfNotNull(earlier).map { it.toCandle() } + dao.bars(asset.id, Resolution.D1, fromMillis).map { it.toCandle() }
+        } catch (e: SQLException) {
+          throw DataException(ErrorKind.SERVER, "Could not read price history", e)
+        }
+      }
+    return DailyBars(candles, freshFrom)
+  }
+
+  /**
+   * Downloads what [asset]'s [resolution] tier lacks and stores it; null when it was brought up to
+   * date within its time-to-live and [force] is off. With [fromMillis], the request reaches back at
+   * least that far. Throws [DataException] when the provider cannot be asked; a failed write is
+   * returned in [Download.failure] instead, with the downloaded bars.
+   */
+  private suspend fun download(asset: Asset, resolution: Resolution, force: Boolean, fromMillis: Long?): Download? =
     locks.getOrPut(asset.id to resolution) { Mutex() }.withLock {
       val now = clock()
-      val state = withContext(ioDispatcher) { readOrNull { dao.sync(asset.id, resolution) } }
+      val removal = removalsOf(asset.id)
+      val (generation, deleting) = synchronized(removal) { removal.generation to (removal.pending > 0) }
+      val (state, lastBar) =
+        if (deleting) null to null
+        else withContext(ioDispatcher) { readOrNull { dao.sync(asset.id, resolution) to dao.lastBarMillis(asset.id, resolution) } ?: (null to null) }
       val age = state?.let { now - it.checkedAtMillis }
-      if (!force && age != null && age in 0 until resolution.ttlMillis) return
-      val lastBar = withContext(ioDispatcher) { readOrNull { dao.lastBarMillis(asset.id, resolution) } }
+      if (!force && age != null && age in 0 until resolution.ttlMillis) return@withLock null
       val oldestUseful = resolution.keepMillis?.let { now - it } ?: (now - resolution.initialMillis)
       // Daily bars are downloaded in full again about once a week, to pick up corrections (splits).
       val full = lastBar == null || (resolution == Resolution.D1 && now - (state?.fullAtMillis ?: 0) >= FULL_REFRESH_MILLIS)
-      val from =
-        when {
-          full -> now - resolution.initialMillis
-          else -> maxOf(lastBar!!, oldestUseful)
-        }
+      val incremental = if (full) now - resolution.initialMillis else maxOf(lastBar!!, oldestUseful)
+      val from = fromMillis?.let { minOf(incremental, maxOf(it, now - resolution.initialMillis)) } ?: incremental
       val source = sources[asset.provider] ?: throw DataException(ErrorKind.SERVER, "No source for ${asset.provider}")
       val bars = source.bars(asset, resolution, from)
       val rows = bars.candles.map { PriceBarRow.of(asset.id, resolution, it) }
@@ -103,21 +183,22 @@ class PriceHistory(
           fullAtMillis = if (full) now else state?.fullAtMillis ?: now,
           exchangeZone = bars.exchangeZone ?: state?.exchangeZone,
         )
-      write {
-        dao.store(asset.id, resolution, rows, sync)
-        resolution.keepMillis?.let { dao.trim(resolution, now - it) }
+      try {
+        val kept =
+          withContext(ioDispatcher) {
+            // Checked and stored together with any deletion: removed meanwhile, the answer is not kept.
+            synchronized(removal) {
+              if (removal.generation != generation || !isListed(asset.id)) return@synchronized false
+              dao.store(asset.id, resolution, rows, sync)
+              resolution.keepMillis?.let { dao.trim(resolution, now - it) }
+              true
+            }
+          }
+        Download(bars.candles, kept)
+      } catch (e: SQLException) {
+        Download(bars.candles, kept = false, DataException(ErrorKind.SERVER, "Could not store price history", e))
       }
     }
-  }
-
-  /**
-   * Stored daily bars of [asset] from [fromMillis] on, oldest first, and the last one before it, so
-   * the first days have a close to carry even after a long pause in trading; blocking.
-   */
-  fun storedDaily(asset: Asset, fromMillis: Long): List<Candle> {
-    val earlier = dao.barBefore(asset.id, Resolution.D1, fromMillis)
-    return listOfNotNull(earlier).map { it.toCandle() } + dao.bars(asset.id, Resolution.D1, fromMillis).map { it.toCandle() }
-  }
 
   /** Deletes fine bars past their tier's age. */
   suspend fun trim() = write {
@@ -128,8 +209,26 @@ class PriceHistory(
   /** Forgets the history of every asset not in [assetIds]: taken off the watchlist. In the background. */
   fun retainOnly(assetIds: Set<String>) = writer.submit { dao.retainOnly(assetIds) }
 
-  /** Forgets [asset]'s history, when it is taken off the watchlist. In the background. */
-  fun forget(asset: Asset) = writer.submit { dao.deleteAsset(asset.id) }
+  /**
+   * Forgets [asset]'s history, when it is taken off the watchlist. In the background; a sync that
+   * overlaps it keeps nothing, and the next one downloads the tier in full.
+   */
+  fun forget(asset: Asset) {
+    val removal = removalsOf(asset.id)
+    synchronized(removal) {
+      removal.generation++
+      removal.pending++
+    }
+    writer.submit {
+      synchronized(removal) {
+        try {
+          dao.deleteAsset(asset.id)
+        } finally {
+          removal.pending--
+        }
+      }
+    }
+  }
 
   private suspend fun write(block: () -> Unit) =
     withContext(ioDispatcher) {

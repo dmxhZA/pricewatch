@@ -82,7 +82,7 @@ class MarketRepositoryTest {
     val db = openDatabase(dir)
     val io = StandardTestDispatcher(testScheduler)
     val writer = DbWriter(backgroundScope, io)
-    val history = PriceHistory(db.prices(), listOf(stocks, crypto), writer, io) { currentTime }
+    val history = PriceHistory(db.prices(), listOf(stocks, crypto), writer, io, clock = { currentTime })
     val repository = MarketRepository(listOf(stocks, crypto), QuoteStore(db.quotes(), writer), history, writer) { currentTime }
     return Fixture(repository, stocks, crypto)
   }

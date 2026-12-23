@@ -146,7 +146,8 @@ class DetailViewModel(
           stored.candles,
           range,
           loading = false,
-          offlineUpToMillis = stored.offline?.let { stored.checkedAtMillis ?: stored.candles.lastOrNull()?.timeMillis },
+          // The newest bar shown, not when the tier was last checked: a weekend check finds Friday's.
+          offlineUpToMillis = stored.offline?.let { stored.candles.lastOrNull()?.timeMillis },
         )
     } catch (e: DataException) {
       chart.update { it.copy(loading = false, error = e.kind) }

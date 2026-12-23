@@ -3,9 +3,10 @@ package app.pricewatch.data.export
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * The export file, version [CURRENT_VERSION]; see docs/data-format.md for the rules. Enums are
@@ -92,8 +93,12 @@ object ExportCodec {
       } catch (e: IllegalArgumentException) {
         throw ExportFormatException("Not a PriceWatch export file", e)
       }
-    if (root["format"]?.jsonPrimitive?.content != ExportFile.FORMAT) throw ExportFormatException("Not a PriceWatch export file")
-    val version = root["formatVersion"]?.jsonPrimitive?.intOrNull ?: throw ExportFormatException("The file has no format version")
+    // The header is checked by type: a damaged one is a format error like any other.
+    if ((root["format"] as? JsonPrimitive)?.takeIf { it.isString }?.content != ExportFile.FORMAT) {
+      throw ExportFormatException("Not a PriceWatch export file")
+    }
+    val version = (root["formatVersion"] as? JsonPrimitive)?.intOrNull ?: throw ExportFormatException("The file has no format version")
+    if (version < 1) throw ExportFormatException("The file has an invalid format version")
     if (version > ExportFile.CURRENT_VERSION) {
       throw ExportFormatException("The file is from a newer version of PriceWatch; update the app to import it")
     }
@@ -109,5 +114,5 @@ object ExportCodec {
   }
 
   /** Upgrades from version n to n + 1, in order. Add one here for every breaking format change. */
-  private val UPGRADES: List<(kotlinx.serialization.json.JsonObject) -> kotlinx.serialization.json.JsonObject> = emptyList()
+  private val UPGRADES: List<(JsonObject) -> JsonObject> = emptyList()
 }

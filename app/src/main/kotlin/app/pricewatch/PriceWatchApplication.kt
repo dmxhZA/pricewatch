@@ -91,7 +91,9 @@ class AppContainer(
   val coinbase = CoinbaseSource(http, clock)
 
   /** Every watchlist asset's price history in tiers, shared by charts and the portfolio. */
-  val priceHistory = PriceHistory(database.prices(), listOf(twelveData, coinbase), writer, ioDispatcher, clock)
+  val priceHistory = PriceHistory(database.prices(), listOf(twelveData, coinbase), writer, ioDispatcher, clock) { id ->
+      watchlistStore.assets.value.any { it.id == id }
+    }
 
   val repository =
     MarketRepository(
@@ -137,6 +139,8 @@ class AppContainer(
       watchlistStore.assets.value.forEach { asset ->
         launch {
           permits.withPermit {
+            // Removed while waiting: its history is gone and must not be downloaded again.
+            if (watchlistStore.assets.value.none { it.id == asset.id }) return@withPermit
             try {
               priceHistory.sync(asset, Resolution.D1)
             } catch (e: DataException) {

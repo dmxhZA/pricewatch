@@ -1,6 +1,10 @@
 package app.pricewatch.data.history
 
+import android.database.sqlite.SQLiteFullException
 import app.pricewatch.data.db.DbWriter
+import app.pricewatch.data.db.PriceBarRow
+import app.pricewatch.data.db.PriceDao
+import app.pricewatch.data.db.PriceSyncRow
 import app.pricewatch.data.model.Asset
 import app.pricewatch.data.model.Candle
 import app.pricewatch.data.model.ChartRange
@@ -13,10 +17,15 @@ import app.pricewatch.data.source.MarketDataSource
 import app.pricewatch.testing.Assets
 import app.pricewatch.testing.openDatabase
 import java.time.Instant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -47,6 +56,10 @@ class PriceHistoryTest {
     var offline = false
     var zone: String? = null
     var price = 100.0
+    /** The provider has nothing earlier than this. */
+    var earliest = 0L
+    /** Holds each answer until completed, to overlap a sync with something else. */
+    var gate: CompletableDeferred<Unit>? = null
 
     override suspend fun search(query: String) = SearchResult(emptyList())
 
@@ -54,21 +67,37 @@ class PriceHistoryTest {
 
     override suspend fun bars(asset: Asset, resolution: Resolution, fromMillis: Long): Bars {
       asked += resolution to fromMillis
+      gate?.await()
       if (offline) throw DataException(ErrorKind.NETWORK)
       val step = resolution.barMillis
-      val first = fromMillis / step * step
+      val first = maxOf(fromMillis, earliest) / step * step
       val candles = generateSequence(first) { it + step }.takeWhile { it <= now() }.map { Candle(it, price, price, price, price) }.toList()
       return Bars(candles, zone)
     }
   }
 
+  /** Fails to store bars while [failing]. */
+  private class FlakyDao(private val dao: PriceDao) : PriceDao by dao {
+    var failing = false
+
+    override fun store(assetId: String, resolution: Resolution, rows: List<PriceBarRow>, sync: PriceSyncRow) {
+      if (failing) throw SQLiteFullException("full")
+      dao.store(assetId, resolution, rows, sync)
+    }
+  }
+
   private inner class Fixture(scope: TestScope) {
     var now = start
+    var listed = true
     val db = openDatabase(folder.root)
+    val dao = FlakyDao(db.prices())
     val crypto = FakeSource(Provider.COINBASE) { now }
     val stocks = FakeSource(Provider.TWELVE_DATA) { now }
     val io = StandardTestDispatcher(scope.testScheduler)
-    val history = PriceHistory(db.prices(), listOf(crypto, stocks), DbWriter(scope.backgroundScope, io), io) { now }
+    /** Background writes (deletions) run only when this scheduler is advanced. */
+    val writes = TestCoroutineScheduler()
+    val history =
+      PriceHistory(dao, listOf(crypto, stocks), DbWriter(CoroutineScope(Job() + StandardTestDispatcher(writes)), StandardTestDispatcher(writes)), io, { now }) { listed }
 
     fun stored(asset: Asset, resolution: Resolution) = db.prices().bars(asset.id, resolution)
   }
@@ -135,7 +164,40 @@ class PriceHistoryTest {
     val offline = f.history.chart(Assets.bitcoin, ChartRange.YEAR)
     assertEquals(online.candles, offline.candles)
     assertNotNull(offline.offline)
-    assertEquals("up to the last successful sync", start, offline.checkedAtMillis)
+  }
+
+  @Test
+  fun `offline longer than a range, the stored bars still show`() = runTest {
+    val f = Fixture(this)
+    val online = f.history.chart(Assets.bitcoin, ChartRange.DAY)
+    f.crypto.offline = true
+    f.now += 6 * day // past the day range's five days, within the week the bars are kept
+
+    val offline = f.history.chart(Assets.bitcoin, ChartRange.DAY)
+    assertEquals(online.candles, offline.candles)
+    assertNotNull(offline.offline)
+  }
+
+  @Test
+  fun `bars that could not be stored are shown anyway, not as offline`() = runTest {
+    val f = Fixture(this)
+    f.dao.failing = true
+    val chart = f.history.chart(Assets.bitcoin, ChartRange.MONTH)
+    assertTrue(chart.candles.isNotEmpty())
+    assertNull(chart.offline)
+    assertTrue(f.stored(Assets.bitcoin, Resolution.H1).isEmpty())
+
+    // With older bars stored, the new ones follow them.
+    f.dao.failing = false
+    f.history.chart(Assets.bitcoin, ChartRange.MONTH)
+    f.dao.failing = true
+    f.now += 3 * 60 * minute
+    f.crypto.price = 200.0
+    val later = f.history.chart(Assets.bitcoin, ChartRange.MONTH)
+    assertEquals(f.now, later.candles.last().timeMillis)
+    assertEquals(200.0, later.candles.last().close, 0.0)
+    assertEquals(100.0, later.candles.first().close, 0.0)
+    assertNull(later.offline)
   }
 
   @Test
@@ -162,13 +224,70 @@ class PriceHistoryTest {
     f.history.chart(Assets.ether, ChartRange.YEAR)
 
     f.history.forget(Assets.ether)
-    runCurrent()
+    f.writes.runCurrent()
 
     assertTrue(f.stored(Assets.ether, Resolution.D1).isEmpty())
     assertTrue(f.stored(Assets.bitcoin, Resolution.D1).isNotEmpty())
     f.history.retainOnly(emptySet())
-    runCurrent()
+    f.writes.runCurrent()
     assertTrue(f.stored(Assets.bitcoin, Resolution.D1).isEmpty())
+  }
+
+  @Test
+  fun `a sync running while the asset is removed keeps nothing`() = runTest {
+    val f = Fixture(this)
+    f.history.sync(Assets.bitcoin, Resolution.D1)
+    f.now += 2 * 60 * minute
+    f.crypto.gate = CompletableDeferred()
+    val running = launch { f.history.sync(Assets.bitcoin, Resolution.D1) }
+    runCurrent() // read the stored bars, now waiting for the provider
+
+    f.history.forget(Assets.bitcoin) // removed, then put back with Undo
+    f.writes.runCurrent()
+    f.crypto.gate!!.complete(Unit)
+    running.join()
+
+    assertTrue("no increment on an emptied tier", f.stored(Assets.bitcoin, Resolution.D1).isEmpty())
+    f.history.sync(Assets.bitcoin, Resolution.D1)
+    assertEquals("the whole tier again", f.now - Resolution.D1.initialMillis, f.crypto.asked.last().second)
+  }
+
+  @Test
+  fun `a sync starting while a removal is still pending downloads the whole tier`() = runTest {
+    val f = Fixture(this)
+    f.history.sync(Assets.bitcoin, Resolution.D1)
+    f.now += 2 * 60 * minute
+
+    f.history.forget(Assets.bitcoin) // the deletion has not run yet
+    f.history.sync(Assets.bitcoin, Resolution.D1)
+    assertEquals(f.now - Resolution.D1.initialMillis, f.crypto.asked.last().second)
+
+    f.writes.runCurrent()
+    f.history.sync(Assets.bitcoin, Resolution.D1)
+    assertEquals("the deletion emptied the tier", f.now - Resolution.D1.initialMillis, f.crypto.asked.last().second)
+  }
+
+  @Test
+  fun `an asset not on the watchlist gets its daily bars without keeping them`() = runTest {
+    val f = Fixture(this)
+    f.listed = false
+    val daily = f.history.daily(Assets.ether, (start - 10 * day) / day * day)
+    assertEquals(11, daily.candles.size)
+    assertTrue(f.stored(Assets.ether, Resolution.D1).isEmpty())
+  }
+
+  @Test
+  fun `daily bars for the portfolio are asked from the day it needs, not only the last stored bar`() = runTest {
+    val f = Fixture(this)
+    f.history.sync(Assets.bitcoin, Resolution.D1)
+    f.now += 60 * minute
+
+    val from = (start - 10 * day) / day * day
+    val daily = f.history.daily(Assets.bitcoin, from)
+    assertEquals(from, f.crypto.asked.last().second)
+    assertEquals(from, daily.freshFromMillis)
+    assertEquals("the bar before, then the asked days", from - day, daily.candles.first().timeMillis)
+    assertEquals(12, daily.candles.size)
   }
 
   @Test
@@ -200,9 +319,11 @@ class PriceHistoryTest {
   fun `an answer that starts later than asked keeps the older stored bars`() = runTest {
     val f = Fixture(this)
     f.history.sync(Assets.bitcoin, Resolution.D1)
-    val before = f.stored(Assets.bitcoin, Resolution.D1).size
-    f.now += 2 * day
+    val oldest = f.stored(Assets.bitcoin, Resolution.D1).first().startMillis
+    f.now += 8 * day // a full download is due
+    f.crypto.earliest = f.now - 30 * day
     f.history.sync(Assets.bitcoin, Resolution.D1)
-    assertTrue(f.stored(Assets.bitcoin, Resolution.D1).size >= before + 1)
+    assertEquals(f.now - Resolution.D1.initialMillis, f.crypto.asked.last().second)
+    assertEquals(oldest, f.stored(Assets.bitcoin, Resolution.D1).first().startMillis)
   }
 }
