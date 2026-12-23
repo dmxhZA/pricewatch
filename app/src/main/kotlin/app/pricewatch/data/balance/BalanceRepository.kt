@@ -6,6 +6,7 @@ import app.pricewatch.data.db.DbWriter
 import app.pricewatch.data.db.HeldAssetRow
 import app.pricewatch.data.db.HoldingChangeRow
 import app.pricewatch.data.db.HoldingDao
+import app.pricewatch.data.db.HoldingRow
 import app.pricewatch.data.model.Asset
 import java.time.Instant
 import java.time.LocalDate
@@ -92,6 +93,38 @@ class BalanceRepository(
       // Only what was saved; a newer change made meanwhile stays for the next save.
       changes.forEach { (key, change) -> if (unsaved[key] == change) unsaved.remove(key) }
       assets.forEach { (id, row) -> if (unsavedAssets[id] == row) unsavedAssets.remove(id) }
+    }
+  }
+
+  /**
+   * Replaces everything owned and recorded, for restoring a backup: saved in one transaction after
+   * the writes already queued, then shown. Throws the database's exception if it cannot be saved;
+   * nothing changes then.
+   */
+  suspend fun replaceAll(
+    assets: List<Asset>,
+    holdings: Map<String, Double>,
+    changes: List<HoldingChangeRow>,
+    days: List<BalanceDayRow>,
+  ) {
+    synchronized(this) {
+      // Changes not saved yet belong to the portfolio being replaced.
+      unsaved.clear()
+      unsavedAssets.clear()
+    }
+    writer.call {
+      holdingDao.replacePortfolio(
+        assets.map { HeldAssetRow.of(it) },
+        holdings.map { (id, quantity) -> HoldingRow(id, quantity) },
+        changes,
+        days,
+      )
+    }
+    synchronized(this) {
+      _holdings.value = holdings
+      _changes.value = changes.sortedBy { it.effectiveDate }
+      _heldAssets.value = assets.associateBy { it.id }
+      _days.value = days.sortedBy { it.date }
     }
   }
 

@@ -66,7 +66,7 @@ import app.pricewatch.ui.common.shortMessage
 import app.pricewatch.ui.theme.PriceWatchTheme
 
 @Composable
-fun SettingsRoute(onBack: () -> Unit, onAbout: () -> Unit) {
+fun SettingsRoute(onBack: () -> Unit, onAbout: () -> Unit, onBackup: () -> Unit = {}) {
   val container = appContainer()
   val viewModel = viewModel { SettingsViewModel(container.settingsStore, container.twelveData) }
   val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -81,6 +81,7 @@ fun SettingsRoute(onBack: () -> Unit, onAbout: () -> Unit) {
     onBalanceUpdateHoursChange = viewModel::setBalanceUpdateHours,
     onBalanceParallelismChange = viewModel::setBalanceParallelism,
     onAbout = onAbout,
+    onBackup = onBackup,
     onGetKey = {
       try {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(TwelveDataSource.SIGN_UP_URL)))
@@ -106,6 +107,7 @@ fun SettingsScreen(
   onBalanceUpdateHoursChange: (Int) -> Unit = {},
   onBalanceParallelismChange: (Int) -> Unit = {},
   onAbout: () -> Unit = {},
+  onBackup: () -> Unit = {},
 ) {
   Scaffold(
     topBar = {
@@ -171,21 +173,23 @@ fun SettingsScreen(
       BalanceSettings(state.settings, onBalanceCurrencyChange, onBalanceUpdateHoursChange, onBalanceParallelismChange)
 
       HorizontalDivider(Modifier.padding(top = 16.dp))
-      Row(
-        Modifier.fillMaxWidth().clickable(onClick = onAbout).padding(horizontal = 16.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column(Modifier.weight(1f)) {
-          Text("About PriceWatch", style = MaterialTheme.typography.bodyLarge)
-          Text(
-            "Version, data sources, last updates and privacy",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-      }
+      LinkRow("Back up & restore", "Save your watchlist or everything to a file, or restore a backup", onBackup)
+      LinkRow("About PriceWatch", "Version, data sources, last updates and privacy", onAbout)
     }
+  }
+}
+
+@Composable
+private fun LinkRow(title: String, detail: String, onClick: () -> Unit) {
+  Row(
+    Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 16.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Column(Modifier.weight(1f)) {
+      Text(title, style = MaterialTheme.typography.bodyLarge)
+      Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
   }
 }
 

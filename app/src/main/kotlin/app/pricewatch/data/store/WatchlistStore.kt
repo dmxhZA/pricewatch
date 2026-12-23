@@ -38,6 +38,9 @@ class WatchlistStore(private val dao: AssetDao, private val writer: DbWriter) {
 
   fun remove(assetId: String) = update { list -> list.filterNot { it.id == assetId } }
 
+  /** Replaces the whole list, for restoring a backup; each asset once, in the given order. */
+  fun replaceAll(assets: List<Asset>) = update { assets.distinctBy { it.id } }
+
   /** Moves the entry up (negative [offset]) or down within its group; stops at either end. */
   fun move(assetId: String, offset: Int) = update { list ->
     val asset = list.firstOrNull { it.id == assetId } ?: return@update list

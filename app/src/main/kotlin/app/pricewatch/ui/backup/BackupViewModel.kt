@@ -1,0 +1,214 @@
+package app.pricewatch.ui.backup
+
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import app.pricewatch.data.export.BackupArchive
+import app.pricewatch.data.export.BackupPasswordException
+import app.pricewatch.data.export.BackupScope
+import app.pricewatch.data.export.ExportFormatException
+import app.pricewatch.data.export.Exporter
+import app.pricewatch.data.export.ImportPlan
+import app.pricewatch.data.export.Importer
+import app.pricewatch.data.store.SettingsStore
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Where backups are written and read: documents the user picked with the system file picker. */
+interface BackupFiles {
+  fun openOutput(uri: Uri): OutputStream
+
+  fun openInput(uri: Uri): InputStream
+}
+
+enum class BackupWork { SAVING, OPENING, RESTORING }
+
+sealed interface RestoreStep {
+  /** The backup is protected; [wrong] after a password that did not open it. */
+  data class NeedsPassword(val wrong: Boolean = false) : RestoreStep
+
+  /** Read and ready to apply, after the user confirms. */
+  data class Ready(val plan: ImportPlan) : RestoreStep
+}
+
+data class BackupUiState(
+  val scope: BackupScope = BackupScope.WATCHLIST,
+  val protect: Boolean = false,
+  val work: BackupWork? = null,
+  val restore: RestoreStep? = null,
+  /** A one-off note for a snackbar; cleared by [BackupViewModel.messageShown]. */
+  val message: String? = null,
+)
+
+class BackupViewModel(
+  private val exporter: Exporter,
+  private val importer: Importer,
+  private val settings: SettingsStore,
+  private val files: BackupFiles,
+  /** For the zip and the key derivation, which take a moment. */
+  private val work: CoroutineDispatcher = Dispatchers.Default,
+) : ViewModel() {
+  private val state =
+    MutableStateFlow(BackupUiState(scope = settings.settings.value.backupScope, protect = settings.settings.value.backupProtected))
+  val uiState: StateFlow<BackupUiState> = state.asStateFlow()
+
+  /** The password of the backup about to be saved, between the file picker opening and returning. */
+  private var pendingPassword: CharArray? = null
+
+  /** The backup being restored, once its manifest is read. */
+  private var opened: BackupArchive.Opened? = null
+
+  fun setScope(scope: BackupScope) {
+    state.update { it.copy(scope = scope) }
+    settings.setBackupChoice(scope, state.value.protect)
+  }
+
+  fun setProtect(protect: Boolean) {
+    state.update { it.copy(protect = protect) }
+    settings.setBackupChoice(state.value.scope, protect)
+  }
+
+  fun suggestedFileName(): String = exporter.fileName(state.value.scope)
+
+  /** Keeps [password] (null for none) for [save], which follows once the user picks where. */
+  fun prepareSave(password: CharArray?) {
+    pendingPassword?.fill('\u0000')
+    pendingPassword = password
+  }
+
+  /** Writes the backup to [uri]; null when the user closed the file picker. */
+  fun save(uri: Uri?) {
+    val password = pendingPassword
+    pendingPassword = null
+    if (uri == null) {
+      password?.fill('\u0000')
+      return
+    }
+    if (state.value.protect && password == null) {
+      // The screen was recreated while the picker was open and the password is gone, on purpose.
+      state.update { it.copy(message = "Enter the password again, then save") }
+      return
+    }
+    val scope = state.value.scope
+    val snapshot = exporter.snapshot(scope)
+    state.update { it.copy(work = BackupWork.SAVING) }
+    viewModelScope.launch {
+      val message =
+        try {
+          withContext(work) { files.openOutput(uri).use { BackupArchive.write(it, snapshot, password.takeIf { state.value.protect }) } }
+          when (scope) {
+            BackupScope.WATCHLIST -> "Watchlist saved"
+            BackupScope.ALL -> "Backup saved"
+          }
+        } catch (e: IOException) {
+          Log.w(TAG, "Could not save the backup", e)
+          "Could not save the backup. Try another place."
+        } catch (e: SecurityException) {
+          Log.w(TAG, "Could not save the backup", e)
+          "Could not save the backup. Try another place."
+        } finally {
+          password?.fill('\u0000')
+        }
+      state.update { it.copy(work = null, message = message) }
+    }
+  }
+
+  /** Reads the backup at [uri]; null when the user closed the file picker. */
+  fun open(uri: Uri?) {
+    if (uri == null) return
+    opened = null
+    state.update { it.copy(work = BackupWork.OPENING, restore = null) }
+    viewModelScope.launch {
+      try {
+        val backup = withContext(work) { files.openInput(uri).use(BackupArchive::open) }
+        opened = backup
+        if (backup.needsPassword) {
+          state.update { it.copy(work = null, restore = RestoreStep.NeedsPassword()) }
+        } else {
+          val plan = importer.plan(withContext(work) { backup.read(null) })
+          state.update { it.copy(work = null, restore = RestoreStep.Ready(plan)) }
+        }
+      } catch (e: ExportFormatException) {
+        fail(e.message ?: "This file can't be restored")
+      } catch (e: IOException) {
+        Log.w(TAG, "Could not read the backup", e)
+        fail("Could not read the file")
+      } catch (e: SecurityException) {
+        Log.w(TAG, "Could not read the backup", e)
+        fail("Could not read the file")
+      }
+    }
+  }
+
+  /** Opens the protected backup with [password], which is cleared afterwards. */
+  fun unlock(password: CharArray) {
+    val backup = opened ?: return password.fill('\u0000')
+    state.update { it.copy(work = BackupWork.OPENING) }
+    viewModelScope.launch {
+      try {
+        val plan = importer.plan(withContext(work) { backup.read(password) })
+        state.update { it.copy(work = null, restore = RestoreStep.Ready(plan)) }
+      } catch (_: BackupPasswordException) {
+        state.update { it.copy(work = null, restore = RestoreStep.NeedsPassword(wrong = true)) }
+      } catch (e: ExportFormatException) {
+        fail(e.message ?: "This file can't be restored")
+      }
+    }
+  }
+
+  /** Applies the backup the user has seen the preview of. */
+  fun restore() {
+    val plan = (state.value.restore as? RestoreStep.Ready)?.plan ?: return
+    state.update { it.copy(work = BackupWork.RESTORING) }
+    viewModelScope.launch {
+      val message =
+        try {
+          importer.apply(plan)
+          when (plan.scope) {
+            BackupScope.WATCHLIST ->
+              when (val added = plan.newAssets.size) {
+                0 -> "Everything in the backup is already on your watchlist"
+                1 -> "Added 1 asset to your watchlist"
+                else -> "Added $added assets to your watchlist"
+              }
+            BackupScope.ALL -> "Backup restored"
+          }
+        } catch (e: Exception) {
+          Log.w(TAG, "Could not restore the backup", e)
+          "Could not restore the backup. Nothing was changed."
+        }
+      opened = null
+      state.update { it.copy(work = null, restore = null, message = message) }
+    }
+  }
+
+  fun cancelRestore() {
+    opened = null
+    state.update { it.copy(restore = null) }
+  }
+
+  fun messageShown() = state.update { it.copy(message = null) }
+
+  private fun fail(message: String) {
+    opened = null
+    state.update { it.copy(work = null, restore = null, message = message) }
+  }
+
+  override fun onCleared() {
+    pendingPassword?.fill('\u0000')
+  }
+
+  private companion object {
+    const val TAG = "Backup"
+  }
+}

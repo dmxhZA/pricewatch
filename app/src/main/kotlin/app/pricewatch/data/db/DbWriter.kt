@@ -1,6 +1,7 @@
 package app.pricewatch.data.db
 
 import android.util.Log
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
@@ -31,6 +32,22 @@ class DbWriter(scope: CoroutineScope, ioDispatcher: CoroutineDispatcher) {
 
   fun submit(write: () -> Unit) {
     queue.trySend(write)
+  }
+
+  /**
+   * Runs [write] after every write submitted before it, and returns its result or throws its
+   * exception: for work whose failure the caller must report, such as an import.
+   */
+  suspend fun <T> call(write: () -> T): T {
+    val result = CompletableDeferred<T>()
+    queue.trySend {
+      try {
+        result.complete(write())
+      } catch (e: Throwable) {
+        result.completeExceptionally(e)
+      }
+    }
+    return result.await()
   }
 
   private companion object {

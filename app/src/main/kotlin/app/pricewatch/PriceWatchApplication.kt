@@ -10,6 +10,8 @@ import app.pricewatch.data.balance.BalanceUpdater
 import app.pricewatch.data.balance.BalanceWorker
 import app.pricewatch.data.balance.ExchangeRates
 import app.pricewatch.data.db.DbWriter
+import app.pricewatch.data.export.Exporter
+import app.pricewatch.data.export.Importer
 import app.pricewatch.data.history.PriceHistory
 import app.pricewatch.data.history.Resolution
 import app.pricewatch.data.model.DataException
@@ -128,6 +130,18 @@ class AppContainer(
       ioDispatcher = ioDispatcher,
       clock = clock,
     )
+
+  /** Backups never include the API key; see docs/data-format.md. */
+  val exporter =
+    Exporter(
+      watchlistStore,
+      settingsStore,
+      balance,
+      appVersion = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull(),
+      clock = clock,
+    )
+
+  val importer = Importer(watchlistStore, settingsStore, balance, balanceUpdater, repository)
 
   /**
    * Brings the daily history of every watchlist asset up to date, at most the chosen number at a

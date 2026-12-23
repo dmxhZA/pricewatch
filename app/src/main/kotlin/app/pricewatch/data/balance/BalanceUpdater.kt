@@ -57,6 +57,9 @@ class BalanceUpdater(
 ) {
   private val running = Mutex()
 
+  /** Runs [block] while no update or conversion is running, for replacing the portfolio. */
+  suspend fun <T> whileIdle(block: suspend () -> T): T = running.withLock { block() }
+
   /**
    * Runs one update; a second caller waits for the first and then finds little left to do. Throws
    * [DataException] only when the results cannot be saved.
