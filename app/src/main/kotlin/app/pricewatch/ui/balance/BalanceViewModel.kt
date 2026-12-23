@@ -13,6 +13,7 @@ import app.pricewatch.data.model.DataException
 import app.pricewatch.data.model.Quote
 import app.pricewatch.data.store.SettingsStore
 import app.pricewatch.data.store.WatchlistStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Time spans the balance chart offers. */
 enum class BalanceRange(val label: String, val days: Long?) {
@@ -171,7 +173,8 @@ class BalanceViewModel(
   private suspend fun loadRates(base: String) {
     val today = balance.today()
     try {
-      val perBase = exchangeRates.daily(base, today.minusDays(10), today).entries.maxByOrNull { it.key }?.value ?: emptyMap()
+      // Downloaded, or the stored ones when offline.
+      val perBase = withContext(Dispatchers.IO) { exchangeRates.latest(base, today) }
       // An answer for a currency no longer chosen is dropped.
       if (base == settings.settings.value.balanceCurrency) latestRates.value = Rates(base, perBase)
     } catch (_: DataException) {

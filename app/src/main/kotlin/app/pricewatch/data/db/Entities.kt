@@ -3,12 +3,12 @@ package app.pricewatch.data.db
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import app.pricewatch.data.history.Resolution
 import app.pricewatch.data.model.Asset
 import app.pricewatch.data.model.AssetGroup
 import app.pricewatch.data.model.AssetType
 import app.pricewatch.data.model.Candle
 import app.pricewatch.data.model.ChangeBasis
-import app.pricewatch.data.model.ChartRange
 import app.pricewatch.data.model.Provider
 import app.pricewatch.data.model.Quote
 
@@ -110,32 +110,38 @@ data class QuoteRow(
   }
 }
 
-/** When the chart of an asset over a range was downloaded; its bars are in [CandleRow]. */
-@Entity(tableName = "charts", primaryKeys = ["asset_id", "chart_range"])
-data class ChartRow(
+/** One bar of an asset's stored price history, in one of the [Resolution] tiers. */
+@Entity(tableName = "price_bars", primaryKeys = ["asset_id", "resolution", "start_millis"])
+data class PriceBarRow(
   @ColumnInfo(name = "asset_id") val assetId: String,
-  @ColumnInfo(name = "chart_range") val range: ChartRange,
-  @ColumnInfo(name = "fetched_at_millis") val fetchedAtMillis: Long,
-)
-
-@Entity(tableName = "candles", primaryKeys = ["asset_id", "chart_range", "time_millis"])
-data class CandleRow(
-  @ColumnInfo(name = "asset_id") val assetId: String,
-  @ColumnInfo(name = "chart_range") val range: ChartRange,
-  @ColumnInfo(name = "time_millis") val timeMillis: Long,
+  val resolution: Resolution,
+  @ColumnInfo(name = "start_millis") val startMillis: Long,
   val open: Double,
   val high: Double,
   val low: Double,
   val close: Double,
   val volume: Double?,
 ) {
-  fun toCandle() = Candle(timeMillis, open, high, low, close, volume)
+  fun toCandle() = Candle(startMillis, open, high, low, close, volume)
 
   companion object {
-    fun of(assetId: String, range: ChartRange, c: Candle) =
-      CandleRow(assetId, range, c.timeMillis, c.open, c.high, c.low, c.close, c.volume)
+    fun of(assetId: String, resolution: Resolution, c: Candle) =
+      PriceBarRow(assetId, resolution, c.timeMillis, c.open, c.high, c.low, c.close, c.volume)
   }
 }
+
+/** Where an asset's history in one tier stands: up to when it is stored, and when it was last asked for. */
+@Entity(tableName = "price_sync", primaryKeys = ["asset_id", "resolution"])
+data class PriceSyncRow(
+  @ColumnInfo(name = "asset_id") val assetId: String,
+  val resolution: Resolution,
+  /** When the provider was last asked; a younger sync is not repeated. */
+  @ColumnInfo(name = "checked_at_millis") val checkedAtMillis: Long,
+  /** When the whole tier was last downloaded rather than only its newest bars. */
+  @ColumnInfo(name = "full_at_millis") val fullAtMillis: Long,
+  /** The zone of the exchange's trading days, as the provider gave it; null for around-the-clock markets. */
+  @ColumnInfo(name = "exchange_zone") val exchangeZone: String?,
+)
 
 /**
  * A secret, such as an API key, encrypted by [app.pricewatch.data.secret.SecretCipher]. The value
@@ -207,3 +213,15 @@ data class HeldAssetRow(
     fun of(asset: Asset) = HeldAssetRow(asset.id, asset.provider, asset.symbol, asset.name, asset.type, asset.exchange, asset.currency)
   }
 }
+
+/** The latest exchange rates fetched for a base currency, kept so values convert offline too. */
+@Entity(tableName = "exchange_rates", primaryKeys = ["base", "currency"])
+data class ExchangeRateRow(
+  val base: String,
+  val currency: String,
+  /** Units of [currency] per one [base]. */
+  val rate: Double,
+  /** The working day the rate is for, ISO. */
+  val date: String,
+)
+

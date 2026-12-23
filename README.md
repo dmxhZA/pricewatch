@@ -44,6 +44,32 @@ open the article in the browser directly.
 Only the asset's symbol or name is sent. Headlines are kept in memory for 30 minutes, then fetched
 again. Both are unofficial feeds: if one stops working, switch to the other in Settings.
 
+## Offline and stored price history
+
+Every watchlist asset's price history is stored on the phone in three tiers, so charts and the
+portfolio work offline and the free APIs are asked as little as possible:
+
+| Bars | Kept for | Used by |
+| --- | --- | --- |
+| 5 minutes | 7 days | 1D and 1W charts |
+| 1 hour | 35 days | 1M chart |
+| 1 day | as long as the asset is listed | 3M, 1Y, 5Y charts and the portfolio |
+
+Each update only downloads bars newer than the stored ones (one request per tier on Twelve Data),
+and a chart opened again soon after asks for nothing. Daily bars are downloaded in full about once
+a week to pick up corrections such as splits. Removing an asset deletes its price history. Offline,
+charts show the stored bars ("Offline · chart up to …"), the watchlist keeps the last prices
+("Offline · prices from …"), and the portfolio uses the last exchange rates it downloaded.
+
+The background job brings every asset's daily history up to date once a day (or as set); finer
+tiers are only fetched when their chart is opened.
+
+## Export format
+
+A future export/import uses a versioned JSON file described in
+[docs/data-format.md](docs/data-format.md), separate from the database schema, so files from every
+earlier version stay importable.
+
 ## Portfolio
 
 The app has two tabs along the bottom: **Watchlist** and **Portfolio**. On Portfolio, enter how

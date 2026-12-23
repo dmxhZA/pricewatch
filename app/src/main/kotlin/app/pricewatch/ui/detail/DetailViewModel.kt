@@ -32,6 +32,8 @@ data class ChartUiState(
   val range: ChartRange? = null,
   val loading: Boolean = true,
   val error: ErrorKind? = null,
+  /** Set when the chart is stored history because the provider could not be asked: up to when. */
+  val offlineUpToMillis: Long? = null,
 )
 
 data class NewsUiState(
@@ -138,7 +140,14 @@ class DetailViewModel(
     // Keep the previous chart on screen while the new one loads.
     chart.update { it.copy(loading = true, error = null) }
     try {
-      chart.value = ChartUiState(repository.history(asset, range), range, loading = false)
+      val stored = repository.history(asset, range)
+      chart.value =
+        ChartUiState(
+          stored.candles,
+          range,
+          loading = false,
+          offlineUpToMillis = stored.offline?.let { stored.checkedAtMillis ?: stored.candles.lastOrNull()?.timeMillis },
+        )
     } catch (e: DataException) {
       chart.update { it.copy(loading = false, error = e.kind) }
     }

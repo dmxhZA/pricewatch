@@ -4,12 +4,12 @@ import android.database.SQLException
 import app.pricewatch.data.db.BalanceDao
 import app.pricewatch.data.db.BalanceDayRow
 import app.pricewatch.data.db.HoldingChangeRow
+import app.pricewatch.data.history.PriceHistory
+import app.pricewatch.data.history.Resolution
 import app.pricewatch.data.model.Asset
 import app.pricewatch.data.model.Candle
 import app.pricewatch.data.model.DataException
 import app.pricewatch.data.model.ErrorKind
-import app.pricewatch.data.model.Provider
-import app.pricewatch.data.source.MarketDataSource
 import app.pricewatch.data.store.Settings
 import java.time.Instant
 import java.time.LocalDate
@@ -47,14 +47,14 @@ data class BalanceUpdate(
 class BalanceUpdater(
   private val balance: BalanceRepository,
   private val balanceDao: BalanceDao,
-  sources: List<MarketDataSource>,
+  /** Daily closes come from the stored price history, which the charts share. */
+  private val history: PriceHistory,
   private val rates: ExchangeRates,
   private val settings: () -> Settings,
   private val onUpdated: (Long) -> Unit,
   private val ioDispatcher: CoroutineDispatcher,
   private val clock: () -> Long = System::currentTimeMillis,
 ) {
-  private val sources: Map<Provider, MarketDataSource> = sources.associateBy { it.provider }
   private val running = Mutex()
 
   /**
@@ -205,9 +205,22 @@ class BalanceUpdater(
       }
     }
 
+  /**
+   * Daily bars from [from] on: the history is brought up to date first (unless it just was), so
+   * charts and the portfolio share one download. A failed sync fails the asset, rather than valuing
+   * days with closes that may be missing.
+   */
   private suspend fun closesOf(asset: Asset, from: LocalDate): List<Candle> {
-    val source = sources[asset.provider] ?: throw DataException(ErrorKind.SERVER, "No source for ${asset.provider}")
-    return source.dailyCloses(asset, from)
+    // Always asked: the days being recorded include today's, whose close is still moving.
+    history.sync(asset, Resolution.D1, force = true)
+    val fromMillis = from.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    return withContext(ioDispatcher) {
+      try {
+        history.storedDaily(asset, fromMillis)
+      } catch (e: SQLException) {
+        throw DataException(ErrorKind.SERVER, "Could not read price history", e)
+      }
+    }
   }
 
   private inline fun <T> runCatchingData(block: () -> T): Result<T> =
