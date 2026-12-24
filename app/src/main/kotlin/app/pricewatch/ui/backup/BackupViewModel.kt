@@ -196,10 +196,14 @@ class BackupViewModel(
         fail(e.message ?: "This file can't be restored")
       }
     }
+    // Cancelled before the password check began, the check never clears it; this does, once the
+    // job has ended, so never while the check may still be using it.
+    restoreJob?.invokeOnCompletion { password.fill('\u0000') }
   }
 
-  /** Applies the backup the user has seen the preview of. */
+  /** Applies the backup the user has seen the preview of; not while saving or opening another. */
   fun restore() {
+    if (state.value.work != null) return
     val plan = (state.value.restore as? RestoreStep.Ready)?.plan ?: return
     state.update { it.copy(work = BackupWork.RESTORING) }
     // Not cancelled by Cancel: once confirmed, a restore runs to the end (see Importer.apply).

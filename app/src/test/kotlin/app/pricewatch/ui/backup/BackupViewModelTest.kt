@@ -22,6 +22,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -123,12 +124,15 @@ class BackupViewModelTest {
     dispatcher.scheduler.advanceUntilIdle()
     assertEquals(RestoreStep.NeedsPassword(), vm.uiState.value.restore)
 
-    vm.unlock("a long passphrase".toCharArray())
+    val password = "a long passphrase".toCharArray()
+    vm.unlock(password)
     vm.cancelRestore()
     dispatcher.scheduler.advanceUntilIdle()
 
     assertEquals(null, vm.uiState.value.restore)
     assertEquals(null, vm.uiState.value.work)
+    // The check never ran, so it never cleared the password; the cancelled job's end did.
+    assertTrue(password.all { it == '\u0000' })
   }
 
   @Test
@@ -182,10 +186,14 @@ class BackupViewModelTest {
     }
   }
 
+  /** Returns as soon as [condition] has been seen true once; it may turn false again later. */
   private fun waitFor(condition: () -> Boolean) {
     val deadline = System.currentTimeMillis() + 10_000
-    while (!condition() && System.currentTimeMillis() < deadline) Thread.sleep(10)
-    assertTrue(condition())
+    while (System.currentTimeMillis() < deadline) {
+      if (condition()) return
+      Thread.sleep(10)
+    }
+    fail("timed out waiting")
   }
 
   @Test
@@ -204,6 +212,33 @@ class BackupViewModelTest {
 
     assertTrue(vm.uiState.value.message!!.startsWith("Could not save the backup"))
     assertEquals("an older backup", File(files.dir, "older.zip").readText())
+  }
+
+  @Test
+  fun `a restore waits until a save in progress is done`() {
+    val files = Files()
+    val backupUri = Uri.parse("content://documents/watchlist.zip")
+    viewModel(phone().apply { watchlistStore.add(Assets.bitcoin) }, files).apply {
+      prepareSave(null)
+      save(backupUri)
+    }
+    val slow = StandardTestDispatcher(dispatcher.scheduler)
+    val other = phone()
+    val vm = BackupViewModel(other.exporter, other.importer, other.settingsStore, files, work = slow)
+    vm.open(backupUri)
+    dispatcher.scheduler.advanceUntilIdle()
+    assertTrue(vm.uiState.value.restore is RestoreStep.Ready)
+
+    // A save starts and is still running when Restore is tapped.
+    vm.prepareSave(null)
+    vm.save(Uri.parse("content://documents/other.zip"))
+    assertEquals(BackupWork.SAVING, vm.uiState.value.work)
+    vm.restore()
+
+    assertEquals(BackupWork.SAVING, vm.uiState.value.work)
+    dispatcher.scheduler.advanceUntilIdle()
+    assertTrue("not restored", other.watchlistStore.assets.value.isEmpty())
+    assertTrue("the preview is still there to restore", vm.uiState.value.restore is RestoreStep.Ready)
   }
 
   @Test

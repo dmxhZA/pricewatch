@@ -249,12 +249,13 @@ private fun RestoreSection(
         TextButton(onClick = onCancelRestore) { Text("Cancel") }
       }
     }
-    is RestoreStep.Ready -> Preview(step.plan, restoring = state.work == BackupWork.RESTORING, onRestore, onCancelRestore)
+    // Restoring waits until a save in progress is done: one operation at a time.
+    is RestoreStep.Ready -> Preview(step.plan, busy = state.work != null, restoring = state.work == BackupWork.RESTORING, onRestore, onCancelRestore)
   }
 }
 
 @Composable
-private fun Preview(plan: ImportPlan, restoring: Boolean, onRestore: () -> Unit, onCancel: () -> Unit) {
+private fun Preview(plan: ImportPlan, busy: Boolean, restoring: Boolean, onRestore: () -> Unit, onCancel: () -> Unit) {
   var confirming by remember { mutableStateOf(false) }
   Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
     Text(
@@ -282,8 +283,8 @@ private fun Preview(plan: ImportPlan, restoring: Boolean, onRestore: () -> Unit,
     verticalAlignment = Alignment.CenterVertically,
   ) {
     when (plan.scope) {
-      BackupScope.WATCHLIST -> Button(onClick = onRestore, enabled = !restoring) { Text("Add to watchlist") }
-      BackupScope.ALL -> Button(onClick = { confirming = true }, enabled = !restoring) { Text("Replace all data") }
+      BackupScope.WATCHLIST -> Button(onClick = onRestore, enabled = !busy) { Text("Add to watchlist") }
+      BackupScope.ALL -> Button(onClick = { confirming = true }, enabled = !busy) { Text("Replace all data") }
     }
     TextButton(onClick = onCancel, enabled = !restoring) { Text("Cancel") }
     if (restoring) Progress()

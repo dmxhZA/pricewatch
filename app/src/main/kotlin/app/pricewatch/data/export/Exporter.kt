@@ -20,6 +20,7 @@ class Exporter(
     val current = settings.settings.value
     val list = ExportWatchlist(watchlist.assets.value.map { it.toExport() }, current.sectionOrder.map { it.name })
     if (scope == BackupScope.WATCHLIST) return ExportFile(scope, appVersion, exportedAt(), list)
+    val portfolio = balance.snapshot()
     return ExportFile(
       scope,
       appVersion,
@@ -35,11 +36,11 @@ class Exporter(
         ),
       portfolio =
         ExportPortfolio(
-          heldAssets = balance.heldAssets.value.values.map { it.toExport(withPlace = false) },
-          holdings = balance.holdings.value.map { (id, quantity) -> ExportHolding(id, quantity) },
-          holdingChanges = balance.changes.value.map { ExportHoldingChange(it.assetId, it.effectiveDate, it.quantity) },
+          heldAssets = portfolio.heldAssets.values.map { it.toExport(withPlace = false) },
+          holdings = portfolio.holdings.map { (id, quantity) -> ExportHolding(id, quantity) },
+          holdingChanges = portfolio.changes.map { ExportHoldingChange(it.assetId, it.effectiveDate, it.quantity) },
           balanceDays =
-            balance.days.value.map {
+            portfolio.days.map {
               ExportBalanceDay(it.date, it.assetId, it.quantity, it.close, it.currency, it.value, it.valueCurrency, it.provisional)
             },
         ),

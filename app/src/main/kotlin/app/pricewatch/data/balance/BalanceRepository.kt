@@ -143,9 +143,24 @@ class BalanceRepository(
     }
   }
 
+  /** Everything owned and recorded at one moment, for a backup. */
+  data class Snapshot(
+    val holdings: Map<String, Double>,
+    val changes: List<HoldingChangeRow>,
+    val heldAssets: Map<String, Asset>,
+    val days: List<BalanceDayRow>,
+  )
+
+  /**
+   * The portfolio as one consistent whole: taken under the same lock as holding changes and
+   * replacements, so a backup never has holdings without the assets they belong to.
+   */
+  fun snapshot(): Snapshot = synchronized(this) { Snapshot(_holdings.value, _changes.value, _heldAssets.value, _days.value) }
+
   /** Called by [BalanceUpdater] after writing new days; blocking. */
   internal fun reloadDays() {
-    _days.value = balanceDao.all()
+    val days = balanceDao.all()
+    synchronized(this) { _days.value = days }
   }
 
   companion object {

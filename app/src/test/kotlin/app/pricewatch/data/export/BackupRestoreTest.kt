@@ -79,6 +79,20 @@ class BackupRestoreTest {
     assertEquals(2, other.watchlistStore.assets.value.size)
   }
 
+  @Test
+  fun `an asset removed after the preview is added back by the restore`() {
+    val bytes = backup(usedPhone(), BackupScope.WATCHLIST)
+    val other = phone().apply { watchlistStore.add(Assets.apple) }
+    val plan = other.importer.plan(BackupArchive.open(ByteArrayInputStream(bytes)).read(null))
+    assertEquals("Apple is listed at preview time", listOf(Assets.bitcoin.id), plan.newAssets.map { it.id })
+
+    other.watchlistStore.remove(Assets.apple.id)
+    val added = runBlocking { other.importer.apply(plan) }
+
+    assertEquals(2, added)
+    assertEquals(setOf(Assets.bitcoin.id, Assets.apple.id), other.watchlistStore.assets.value.mapTo(HashSet()) { it.id })
+  }
+
   private fun restore(into: AppContainer, bytes: ByteArray, password: String? = null): ImportPlan = runBlocking {
     val plan = into.importer.plan(BackupArchive.open(ByteArrayInputStream(bytes)).read(password?.toCharArray()))
     into.importer.apply(plan)

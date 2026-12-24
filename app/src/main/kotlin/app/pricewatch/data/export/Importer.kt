@@ -110,10 +110,10 @@ class Importer(
       // The new order already shows; only saving it failed, and a retry saves it.
       throw RestoreException(partly = true, e)
     }
-    // Read after the wait above, so a change made meanwhile is kept, and only what is still
-    // missing now is added.
+    // Read after the wait above, so a change made meanwhile is kept, and everything of the backup
+    // missing now is added: also an asset removed since the preview.
     val current = watchlist.assets.value
-    val added = plan.newAssets.filter { asset -> current.none { it.id == asset.id } }
+    val added = plan.assets.filter { asset -> current.none { it.id == asset.id } }
     try {
       // The whole list is written even when nothing is new: a retry after a failed write must
       // still save what is already in memory.
