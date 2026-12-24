@@ -1,6 +1,7 @@
 package app.pricewatch.data.store
 
 import app.pricewatch.data.db.DbWriter
+import app.pricewatch.data.export.BackupScope
 import app.pricewatch.data.model.AssetGroup
 import app.pricewatch.data.news.NewsSource
 import kotlinx.coroutines.flow.Flow
@@ -29,6 +30,10 @@ data class Settings(
   val balanceUpdateHours: Int = DEFAULT_BALANCE_UPDATE_HOURS,
   /** How many price requests a balance update makes at the same time. */
   val balanceParallelism: Int = DEFAULT_BALANCE_PARALLELISM,
+  /** What the last backup held; offered again for the next one. */
+  val backupScope: BackupScope = BackupScope.WATCHLIST,
+  /** Whether the last backup was protected with a password (never the password itself). */
+  val backupProtected: Boolean = false,
 ) {
   companion object {
     const val DEFAULT_BALANCE_CURRENCY = "USD"
@@ -61,6 +66,9 @@ data class DevicePreferences(
   val balanceParallelism: Int = Settings.DEFAULT_BALANCE_PARALLELISM,
   /** When the balance was last updated, in epoch millis; null before the first update. */
   val balanceUpdatedAtMillis: Long? = null,
+  /** [BackupScope.fileTag] of the last backup. */
+  val backupScope: String = BackupScope.WATCHLIST.fileTag,
+  val backupProtected: Boolean = false,
 
   /**
    * The API key as version 1.1 stored it, in the clear. It is only here until it is settled (see
@@ -92,6 +100,8 @@ class SettingsStore(
         balanceUpdateHours = preferences.value.value.balanceUpdateHours,
         balanceParallelism =
           preferences.value.value.balanceParallelism.coerceIn(Settings.BALANCE_PARALLELISM_RANGE),
+        backupScope = BackupScope.entries.firstOrNull { it.fileTag == preferences.value.value.backupScope } ?: BackupScope.WATCHLIST,
+        backupProtected = preferences.value.value.backupProtected,
       )
     )
 
@@ -158,6 +168,56 @@ class SettingsStore(
   val balanceUpdatedAt: Flow<Long?> = preferences.value.map { it.balanceUpdatedAtMillis }.distinctUntilChanged()
 
   fun setBalanceUpdatedAt(millis: Long) = preferences.update { it.copy(balanceUpdatedAtMillis = millis) }
+
+  /** Remembers the choices of a backup, to offer them again. */
+  fun setBackupChoice(scope: BackupScope, protected: Boolean) {
+    _settings.update { it.copy(backupScope = scope, backupProtected = protected) }
+    preferences.update { it.copy(backupScope = scope.fileTag, backupProtected = protected) }
+  }
+
+  /**
+   * Applies the settings of a restored backup in one go, and saves them before returning. The API
+   * key and this device's backup choices stay as they are. Throws [java.io.IOException] if the
+   * settings file cannot be written; the new values still apply for this session.
+   */
+  suspend fun restore(
+    autoRefreshSeconds: Int,
+    newsSource: NewsSource,
+    sectionOrder: List<AssetGroup>,
+    balanceCurrency: String,
+    balanceUpdateHours: Int,
+    balanceParallelism: Int,
+  ) {
+    val order = AssetGroup.completeOrder(sectionOrder)
+    val parallelism = balanceParallelism.coerceIn(Settings.BALANCE_PARALLELISM_RANGE)
+    _settings.update {
+      it.copy(
+        autoRefreshSeconds = autoRefreshSeconds,
+        newsSource = newsSource,
+        sectionOrder = order,
+        balanceCurrency = balanceCurrency,
+        balanceUpdateHours = balanceUpdateHours,
+        balanceParallelism = parallelism,
+      )
+    }
+    preferences.save {
+      it.copy(
+        autoRefreshSeconds = autoRefreshSeconds,
+        newsSource = newsSource,
+        sectionOrder = order,
+        balanceCurrency = balanceCurrency,
+        balanceUpdateHours = balanceUpdateHours,
+        balanceParallelism = parallelism,
+      )
+    }
+  }
+
+  /** Sets the section order alone, for a restored watchlist; saved before returning, see [restore]. */
+  suspend fun setSectionOrder(order: List<AssetGroup>) {
+    val complete = AssetGroup.completeOrder(order)
+    _settings.update { it.copy(sectionOrder = complete) }
+    preferences.save { it.copy(sectionOrder = complete) }
+  }
 
   fun setNewsSource(source: NewsSource) {
     _settings.update { it.copy(newsSource = source) }

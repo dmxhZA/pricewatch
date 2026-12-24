@@ -14,6 +14,9 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object AppSettings : NavKey
 
+/** Saving a backup to a file, and restoring one. */
+@Serializable data object Backup : NavKey
+
 /** Version, data sources, last updates and privacy. */
 @Serializable data object About : NavKey
 

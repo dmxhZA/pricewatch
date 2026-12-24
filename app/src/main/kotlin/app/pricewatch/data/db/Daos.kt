@@ -156,6 +156,33 @@ interface HoldingDao {
     upsertHeldAssets(assets)
     changes.forEach { set(it) }
   }
+
+  @Query("DELETE FROM holdings") fun deleteHoldings()
+
+  @Query("DELETE FROM holding_changes") fun deleteChanges()
+
+  @Query("DELETE FROM held_assets") fun deleteHeldAssets()
+
+  @Query("DELETE FROM balance_days") fun deleteDays()
+
+  @Upsert fun upsertHoldings(rows: List<HoldingRow>)
+
+  @Upsert fun upsertChanges(rows: List<HoldingChangeRow>)
+
+  @Upsert fun upsertDays(rows: List<BalanceDayRow>)
+
+  /** Replaces the whole portfolio, its history included, all or nothing: for restoring a backup. */
+  @Transaction
+  fun replacePortfolio(assets: List<HeldAssetRow>, holdings: List<HoldingRow>, changes: List<HoldingChangeRow>, days: List<BalanceDayRow>) {
+    deleteHoldings()
+    deleteChanges()
+    deleteHeldAssets()
+    deleteDays()
+    upsertHeldAssets(assets)
+    upsertHoldings(holdings)
+    upsertChanges(changes)
+    upsertDays(days)
+  }
 }
 
 @Dao

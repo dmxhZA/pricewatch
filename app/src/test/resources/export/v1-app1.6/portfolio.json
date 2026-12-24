@@ -1,0 +1,46 @@
+{
+  "heldAssets": [
+    {
+      "provider": "COINBASE",
+      "symbol": "BTC-USD",
+      "name": "Bitcoin",
+      "type": "CRYPTO",
+      "exchange": "Coinbase",
+      "currency": "USD"
+    }
+  ],
+  "holdings": [
+    {
+      "assetId": "COINBASE|BTC-USD|Coinbase",
+      "quantity": 0.25
+    }
+  ],
+  "holdingChanges": [
+    {
+      "assetId": "COINBASE|BTC-USD|Coinbase",
+      "date": "2026-12-01",
+      "quantity": 0.25
+    }
+  ],
+  "balanceDays": [
+    {
+      "date": "2026-12-01",
+      "assetId": "COINBASE|BTC-USD|Coinbase",
+      "quantity": 0.25,
+      "close": 71249.6,
+      "currency": "USD",
+      "value": 14249.92,
+      "valueCurrency": "EUR"
+    },
+    {
+      "date": "2026-12-02",
+      "assetId": "COINBASE|BTC-USD|Coinbase",
+      "quantity": 0.25,
+      "close": 72000.0,
+      "currency": "USD",
+      "value": 14400.0,
+      "valueCurrency": "EUR",
+      "provisional": true
+    }
+  ]
+}
