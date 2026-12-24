@@ -6,7 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
-import app.pricewatch.data.model.ChartRange
+import app.pricewatch.data.history.Resolution
 
 // The DAOs are blocking on purpose. Everything is read once at start-up into memory, and every
 // write goes through [DbWriter], one at a time on a background thread, in the order the changes
@@ -49,36 +49,65 @@ interface QuoteDao {
 }
 
 @Dao
-interface ChartDao {
-  @Query("SELECT * FROM charts WHERE asset_id = :assetId AND chart_range = :range")
-  fun chart(assetId: String, range: ChartRange): ChartRow?
+interface PriceDao {
+  @Query(
+    "SELECT * FROM price_bars WHERE asset_id = :assetId AND resolution = :resolution AND start_millis >= :fromMillis " +
+      "ORDER BY start_millis"
+  )
+  fun bars(assetId: String, resolution: Resolution, fromMillis: Long = 0): List<PriceBarRow>
 
-  @Query("SELECT * FROM candles WHERE asset_id = :assetId AND chart_range = :range ORDER BY time_millis")
-  fun candles(assetId: String, range: ChartRange): List<CandleRow>
+  @Query(
+    "SELECT * FROM price_bars WHERE asset_id = :assetId AND resolution = :resolution AND start_millis < :beforeMillis " +
+      "ORDER BY start_millis DESC LIMIT 1"
+  )
+  fun barBefore(assetId: String, resolution: Resolution, beforeMillis: Long): PriceBarRow?
 
-  @Upsert fun upsertChart(row: ChartRow)
+  @Query("SELECT MAX(start_millis) FROM price_bars WHERE asset_id = :assetId AND resolution = :resolution")
+  fun lastBarMillis(assetId: String, resolution: Resolution): Long?
 
-  @Upsert fun upsertCandles(rows: List<CandleRow>)
+  @Query("SELECT * FROM price_sync WHERE asset_id = :assetId AND resolution = :resolution")
+  fun sync(assetId: String, resolution: Resolution): PriceSyncRow?
 
-  @Query("DELETE FROM candles WHERE asset_id = :assetId AND chart_range = :range")
-  fun deleteCandles(assetId: String, range: ChartRange)
+  @Upsert fun upsertBars(rows: List<PriceBarRow>)
 
-  /** Replaces the stored chart, so bars that the provider no longer returns do not linger. */
+  @Upsert fun upsertSync(row: PriceSyncRow)
+
+  @Query("DELETE FROM price_bars WHERE asset_id = :assetId AND resolution = :resolution AND start_millis >= :fromMillis")
+  fun deleteFrom(assetId: String, resolution: Resolution, fromMillis: Long)
+
+  /**
+   * Stores a sync's answer: it replaces what is stored from the answer's first bar on, so bars the
+   * provider dropped go too, while older stored bars stay even if the answer starts later than asked.
+   */
   @Transaction
-  fun replace(chart: ChartRow, candles: List<CandleRow>) {
-    deleteCandles(chart.assetId, chart.range)
-    upsertCandles(candles)
-    upsertChart(chart)
+  fun store(assetId: String, resolution: Resolution, rows: List<PriceBarRow>, sync: PriceSyncRow) {
+    rows.minOfOrNull { it.startMillis }?.let { deleteFrom(assetId, resolution, it) }
+    upsertBars(rows)
+    upsertSync(sync)
   }
 
-  @Query("DELETE FROM charts WHERE asset_id NOT IN (:keep)") fun retainChartsOf(keep: Collection<String>)
+  @Query("DELETE FROM price_bars WHERE resolution = :resolution AND start_millis < :beforeMillis")
+  fun trim(resolution: Resolution, beforeMillis: Long)
 
-  @Query("DELETE FROM candles WHERE asset_id NOT IN (:keep)") fun retainCandlesOf(keep: Collection<String>)
+  @Query("DELETE FROM price_bars WHERE asset_id NOT IN (:keep)") fun retainBarsOf(keep: Collection<String>)
+
+  @Query("DELETE FROM price_sync WHERE asset_id NOT IN (:keep)") fun retainSyncOf(keep: Collection<String>)
+
+  @Query("DELETE FROM price_bars WHERE asset_id = :assetId") fun deleteBars(assetId: String)
+
+  @Query("DELETE FROM price_sync WHERE asset_id = :assetId") fun deleteSync(assetId: String)
 
   @Transaction
+  fun deleteAsset(assetId: String) {
+    deleteBars(assetId)
+    deleteSync(assetId)
+  }
+
+  /** Forgets the history of every asset not in [keep]. */
+  @Transaction
   fun retainOnly(keep: Collection<String>) {
-    retainCandlesOf(keep)
-    retainChartsOf(keep)
+    retainBarsOf(keep)
+    retainSyncOf(keep)
   }
 }
 
@@ -150,3 +179,19 @@ interface BalanceDao {
     upsert(rows)
   }
 }
+
+@Dao
+interface ExchangeRateDao {
+  @Query("SELECT * FROM exchange_rates WHERE base = :base") fun latest(base: String): List<ExchangeRateRow>
+
+  @Query("DELETE FROM exchange_rates WHERE base = :base") fun clear(base: String)
+
+  @Upsert fun upsert(rows: List<ExchangeRateRow>)
+
+  @Transaction
+  fun replace(base: String, rows: List<ExchangeRateRow>) {
+    clear(base)
+    upsert(rows)
+  }
+}
+

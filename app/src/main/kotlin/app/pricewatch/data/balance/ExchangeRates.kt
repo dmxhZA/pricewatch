@@ -1,5 +1,7 @@
 package app.pricewatch.data.balance
 
+import app.pricewatch.data.db.ExchangeRateDao
+import app.pricewatch.data.db.ExchangeRateRow
 import app.pricewatch.data.model.DataException
 import app.pricewatch.data.model.ErrorKind
 import app.pricewatch.data.source.Http
@@ -15,7 +17,23 @@ import kotlinx.serialization.json.jsonPrimitive
  * Daily exchange rates from Frankfurter (https://frankfurter.dev): the European Central Bank's
  * reference rates, free and without a key. Published on working days only.
  */
-class ExchangeRates(private val http: Http) {
+class ExchangeRates(private val http: Http, private val stored: ExchangeRateDao? = null) {
+
+  /**
+   * The latest units of each currency per one [base]: downloaded, and stored for when the phone is
+   * offline. Offline, the stored ones; empty if there are none. Blocking storage calls run on the
+   * caller's dispatcher.
+   */
+  suspend fun latest(base: String, today: LocalDate): Map<String, Double> =
+    try {
+      val (day, perBase) = daily(base, today.minusDays(10), today).entries.maxByOrNull { it.key }?.toPair() ?: return emptyMap()
+      runCatching { stored?.replace(base, perBase.map { (code, rate) -> ExchangeRateRow(base, code, rate, day.toString()) }) }
+      perBase
+    } catch (e: DataException) {
+      val kept = runCatching { stored?.latest(base) }.getOrNull().orEmpty()
+      if (kept.isEmpty()) throw e
+      kept.associate { it.currency to it.rate }
+    }
 
   /**
    * For each working day from [from] to [to], how many units of each currency one [base] buys. One

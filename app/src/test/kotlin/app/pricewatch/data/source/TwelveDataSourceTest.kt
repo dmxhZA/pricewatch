@@ -2,7 +2,8 @@ package app.pricewatch.data.source
 
 import app.pricewatch.data.model.AssetType
 import app.pricewatch.data.model.ChangeBasis
-import app.pricewatch.data.model.ChartRange
+import app.pricewatch.data.history.Resolution
+import app.pricewatch.data.history.latestSession
 import app.pricewatch.data.model.DataException
 import app.pricewatch.data.model.ErrorKind
 import app.pricewatch.data.model.Provider
@@ -15,6 +16,7 @@ import app.pricewatch.testing.twelveDataError
 import app.pricewatch.testing.twelveDataQuote
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.TestScope
@@ -170,7 +172,7 @@ class TwelveDataSourceTest {
   fun `daily history is parsed oldest first`() = runTest {
     val (source, http) = source { ok(fixture("td_ts_aapl.json")) }
 
-    val candles = source.history(Assets.apple, ChartRange.QUARTER)
+    val candles = source.bars(Assets.apple, Resolution.D1, Instant.parse("2026-11-01T00:00:00Z").toEpochMilli()).candles
 
     assertEquals(10, candles.size)
     assertTrue(candles.zipWithNext().all { (a, b) -> a.timeMillis < b.timeMillis })
@@ -183,15 +185,22 @@ class TwelveDataSourceTest {
     assertEquals("1day", query["interval"])
     assertEquals("UTC", query["timezone"])
     assertEquals("AAPL:NASDAQ", query["symbol"])
+    assertEquals("daily bars start on a date", "2026-11-01", query["start_date"])
   }
 
   @Test
   fun `the one-day chart of a stock shows only the latest session`() = runTest {
-    val (source, _) = source { ok(fixture("td_ts_aapl_5min.json")) }
+    val (source, http) = source { ok(fixture("td_ts_aapl_5min.json")) }
 
-    val candles = source.history(Assets.apple, ChartRange.DAY)
+    val bars = source.bars(Assets.apple, Resolution.M5, Instant.parse("2026-11-07T14:30:00Z").toEpochMilli())
+    assertEquals("intraday bars start at a time", "2026-11-07 14:30:00", http.requests.single().query["start_date"])
+    assertEquals("5min", http.requests.single().query["interval"])
+    // The exchange's zone comes with the bars; a stored chart needs it to find the latest session.
+    assertEquals("America/New_York", bars.exchangeZone)
+    val candles = latestSession(bars.candles, Assets.apple.type, ZoneId.of(bars.exchangeZone!!))
 
     // The recording holds five sessions of 78 five-minute bars each.
+    assertEquals(390, bars.candles.size)
     assertEquals(78, candles.size)
     val newYork = ZoneId.of("America/New_York")
     assertEquals("2026-11-13T09:30", Instant.ofEpochMilli(candles.first().timeMillis).atZone(newYork).toLocalDateTime().toString())
@@ -202,7 +211,7 @@ class TwelveDataSourceTest {
   fun `the one-day chart of a currency pair covers the last 24 hours`() = runTest {
     val (source, _) = source { ok(fixture("td_ts_eurusd_5min.json")) }
 
-    val candles = source.history(Assets.euro, ChartRange.DAY)
+    val candles = latestSession(source.bars(Assets.euro, Resolution.M5, 0).candles, Assets.euro.type, ZoneOffset.UTC)
 
     val last = candles.last().timeMillis
     assertEquals(Instant.parse("2026-11-14T02:40:00Z").toEpochMilli(), last)
@@ -214,7 +223,7 @@ class TwelveDataSourceTest {
   fun `no data for a period is an empty chart, not an error`() = runTest {
     val (source, _) = source { HttpResponse(400, fixture("td_ts_nodata.json")) }
 
-    assertTrue(source.history(Assets.apple, ChartRange.WEEK).isEmpty())
+    assertTrue(source.bars(Assets.apple, Resolution.H1, 0).candles.isEmpty())
   }
 
   @Test

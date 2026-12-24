@@ -2,7 +2,7 @@ package app.pricewatch.data.source
 
 import app.pricewatch.data.model.AssetType
 import app.pricewatch.data.model.ChangeBasis
-import app.pricewatch.data.model.ChartRange
+import app.pricewatch.data.history.Resolution
 import app.pricewatch.data.model.DataException
 import app.pricewatch.data.model.ErrorKind
 import app.pricewatch.data.model.Provider
@@ -128,7 +128,7 @@ class CoinbaseSourceTest {
   fun `recorded candles are parsed oldest first`() = runTest {
     val (source, http) = source { ok(fixture("cb_candles.json")) }
 
-    val candles = source.history(Assets.bitcoin, ChartRange.QUARTER)
+    val candles = source.bars(Assets.bitcoin, Resolution.D1, now - 92 * 86_400_000L).candles
 
     assertEquals(350, candles.size)
     assertTrue(candles.zipWithNext().all { (a, b) -> a.timeMillis < b.timeMillis })
@@ -156,7 +156,7 @@ class CoinbaseSourceTest {
       ok(days.joinToString(",", "[", "]") { "[${it / 1000},1,3,2,2.5,10]" })
     }
 
-    val candles = source.history(Assets.bitcoin, ChartRange.YEAR)
+    val candles = source.bars(Assets.bitcoin, Resolution.D1, now - 365 * day).candles
 
     assertEquals(2, http.requests.size)
     assertEquals(365, candles.size)
@@ -165,10 +165,20 @@ class CoinbaseSourceTest {
   }
 
   @Test
+  fun `each tier asks for its own granularity`() = runTest {
+    val (source, http) = source { ok("[]") }
+    source.bars(Assets.bitcoin, Resolution.M5, now - 3_600_000L)
+    source.bars(Assets.bitcoin, Resolution.H1, now - 3_600_000L)
+    source.bars(Assets.bitcoin, Resolution.D1, now - 86_400_000L)
+    assertEquals(listOf("300", "3600", "86400"), http.requests.map { it.query["granularity"] })
+  }
+
+  @Test
   fun `an unknown product has no history`() = runTest {
+    val day = 86_400_000L
     val (source, _) = source { HttpResponse(404, fixture("cb_bad.json")) }
 
-    val error = runCatching { source.history(Assets.bitcoin, ChartRange.DAY) }.exceptionOrNull()
+    val error = runCatching { source.bars(Assets.bitcoin, Resolution.M5, now - day) }.exceptionOrNull()
 
     assertEquals(ErrorKind.NOT_FOUND, (error as DataException).kind)
   }

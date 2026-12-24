@@ -3,6 +3,18 @@
 What changed in each PriceWatch release, newest first. Releases are installed from the APK built
 on this machine; see the release-local-apk skill.
 
+## Unreleased
+
+- **Works offline:** each watchlist asset's price history is stored on the phone (5-minute bars for
+  a week, hourly for 35 days, daily for good), so charts, prices and the portfolio show without a
+  connection, with a small "Offline" note.
+- **Fewer requests to the free data sources:** only new bars are downloaded, and charts opened again
+  soon after ask for nothing. The portfolio and the charts share the same daily bars.
+- Removing an asset from the watchlist deletes its stored price history (its portfolio history
+  stays).
+- Groundwork for exporting and importing your data, in a format that stays readable by later
+  versions.
+
 ## 1.5 (versionCode 6)
 
 ### New look: two tabs along the bottom

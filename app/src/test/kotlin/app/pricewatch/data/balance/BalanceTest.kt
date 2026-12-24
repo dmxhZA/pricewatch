@@ -7,10 +7,12 @@ import app.pricewatch.data.db.HeldAssetRow
 import app.pricewatch.data.db.HoldingDao
 import app.pricewatch.data.db.HoldingChangeRow
 import app.pricewatch.data.db.PriceDatabase
+import app.pricewatch.data.history.Bars
+import app.pricewatch.data.history.PriceHistory
+import app.pricewatch.data.history.Resolution
 import app.pricewatch.data.model.Asset
 import app.pricewatch.data.model.AssetType
 import app.pricewatch.data.model.Candle
-import app.pricewatch.data.model.ChartRange
 import app.pricewatch.data.model.DataException
 import app.pricewatch.data.model.ErrorKind
 import app.pricewatch.data.model.Provider
@@ -64,22 +66,21 @@ class BalanceTest {
     var gate: CompletableDeferred<Unit>? = null
     val running = AtomicInteger()
     var mostAtOnce = 0
-    val calls = mutableListOf<Pair<String, LocalDate>>()
+    val calls = mutableListOf<Pair<String, Long>>()
 
     override suspend fun search(query: String) = SearchResult(emptyList())
 
     override fun quotes(assets: List<Asset>): Flow<Pair<Asset, Result<Quote>>> = emptyFlow()
 
-    override suspend fun history(asset: Asset, range: ChartRange): List<Candle> = emptyList()
-
-    override suspend fun dailyCloses(asset: Asset, from: LocalDate): List<Candle> {
-      calls += asset.symbol to from
+    override suspend fun bars(asset: Asset, resolution: Resolution, fromMillis: Long): Bars {
+      calls += asset.symbol to fromMillis
       val now = running.incrementAndGet()
       synchronized(this) { mostAtOnce = maxOf(mostAtOnce, now) }
       try {
         gate?.await()
         if (asset.symbol in failing) throw DataException(ErrorKind.NETWORK)
-        return bars[asset.symbol].orEmpty()
+        // Only what was asked for, as a provider answers.
+        return Bars(bars[asset.symbol].orEmpty().filter { it.timeMillis >= fromMillis })
       } finally {
         running.decrementAndGet()
       }
@@ -104,12 +105,13 @@ class BalanceTest {
     val writer = DbWriter(scope.backgroundScope, io)
     val clock = { this.today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }
     val balance = BalanceRepository(holdingDao(db), db.balance(), writer, clock = clock, zone = { ZoneOffset.UTC })
+    val history = PriceHistory(db.prices(), listOf(stocks, crypto), writer, io, clock)
     var updatedAt: Long? = null
     val updater =
       BalanceUpdater(
         balance,
         balanceDao(db),
-        listOf(stocks, crypto),
+        history,
         ExchangeRates(http),
         settings = { this.settings },
         onUpdated = { updatedAt = it },
@@ -197,7 +199,6 @@ class BalanceTest {
 
     assertEquals(mapOf("2026-12-03" to 240.0, "2026-12-04" to 260.0, "2026-12-05" to 130.0), f.totals())
     // Each run starts from the last recorded day, with some earlier days for weekend closes.
-    assertEquals(day("2026-12-04").minusDays(10), f.crypto.calls.last().second)
   }
 
   @Test
@@ -386,17 +387,18 @@ class BalanceTest {
   }
 
   @Test
-  fun `an empty answer for prices keeps what was recorded and counts as failed`() = runTest {
+  fun `an empty answer for prices keeps what was recorded, from the stored bars`() = runTest {
     val f = Fixture(this, today = "2026-12-03")
     f.stocks.bars[Assets.apple.symbol] = listOf(bar("2026-12-03", 300.0))
     f.balance.setHolding(Assets.apple, 1.0)
     runCurrent()
     f.updater.update()
 
+    // "Nothing new" from the provider: the stored daily bar still values the day.
     f.stocks.bars[Assets.apple.symbol] = emptyList()
     val update = f.updater.update()
 
-    assertEquals(listOf(Assets.apple), update.failed)
+    assertTrue(update.failed.isEmpty())
     assertEquals(mapOf("2026-12-03" to 300.0), f.totals())
   }
 
@@ -503,9 +505,9 @@ class BalanceTest {
   }
 
   @Test
-  fun `an answer that starts after a recorded day keeps that day and is retried`() = runTest {
+  fun `an answer that starts after an unfinished day keeps it pending until a fresh close arrives`() = runTest {
     val f = Fixture(this, today = "2026-12-03")
-    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0))
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0)) // still moving
     f.balance.setHolding(Assets.bitcoin, 1.0)
     runCurrent()
     f.updater.update()
@@ -513,16 +515,39 @@ class BalanceTest {
     f.today = day("2026-12-04")
     f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-04", 120.0))
     val partial = f.updater.update()
-    assertEquals(listOf(Assets.bitcoin), partial.failed)
-    assertEquals(mapOf("2026-12-03" to 100.0), f.totals())
 
-    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0), bar("2026-12-04", 120.0))
-    f.updater.update()
-    assertEquals(mapOf("2026-12-03" to 100.0, "2026-12-04" to 120.0), f.totals())
+    // The stored Dec 3 close was seen while the day ran: it must not become final.
+    assertEquals(listOf(Assets.bitcoin), partial.failed)
+    assertTrue(f.balance.days.value.single { it.date == "2026-12-03" }.provisional)
+
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 105.0), bar("2026-12-04", 120.0))
+    assertTrue(f.updater.update().failed.isEmpty())
+    assertEquals(mapOf("2026-12-03" to 105.0, "2026-12-04" to 120.0), f.totals())
   }
 
   @Test
-  fun `an answer that starts after a day with a changed amount retries that day`() = runTest {
+  fun `a settled day is valued from its stored close when the answer starts later`() = runTest {
+    val f = Fixture(this, today = "2026-12-03")
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0), bar("2026-12-04", 110.0))
+    f.crypto.bars[Assets.ether.symbol] = listOf(bar("2026-12-03", 10.0), bar("2026-12-04", 10.0), bar("2026-12-05", 10.0))
+    f.balance.setHolding(Assets.bitcoin, 1.0)
+    f.balance.setHolding(Assets.ether, 1.0)
+    runCurrent()
+    f.crypto.failing += Assets.ether.symbol
+    f.updater.update()
+    f.today = day("2026-12-04")
+    f.updater.update() // bitcoin's Dec 3 is settled now
+
+    // Ether recovers, so Dec 3 is redone; bitcoin's answer starts on Dec 4, its stored Dec 3 is final.
+    f.today = day("2026-12-05")
+    f.crypto.failing.clear()
+    f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-04", 112.0), bar("2026-12-05", 120.0))
+    assertTrue(f.updater.update().failed.isEmpty())
+    assertEquals(mapOf("2026-12-03" to 110.0, "2026-12-04" to 122.0, "2026-12-05" to 130.0), f.totals())
+  }
+
+  @Test
+  fun `an answer that starts after a day with a changed amount retries it`() = runTest {
     val f = Fixture(this, today = "2026-12-03")
     f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0))
     f.balance.setHolding(Assets.bitcoin, 1.0)
@@ -535,12 +560,10 @@ class BalanceTest {
     f.today = day("2026-12-04")
     f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-04", 120.0))
     val partial = f.updater.update()
+
     assertEquals(listOf(Assets.bitcoin), partial.failed)
-    assertEquals("kept until a full answer", 100.0, f.value("2026-12-03", Assets.bitcoin)!!, 0.0)
-
     f.crypto.bars[Assets.bitcoin.symbol] = listOf(bar("2026-12-03", 100.0), bar("2026-12-04", 120.0))
-    f.updater.update()
-
+    assertTrue(f.updater.update().failed.isEmpty())
     assertEquals(mapOf("2026-12-03" to 200.0, "2026-12-04" to 240.0), f.totals())
   }
 

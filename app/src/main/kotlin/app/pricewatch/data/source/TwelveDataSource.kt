@@ -1,10 +1,11 @@
 package app.pricewatch.data.source
 
+import app.pricewatch.data.history.Bars
+import app.pricewatch.data.history.Resolution
 import app.pricewatch.data.model.Asset
 import app.pricewatch.data.model.AssetType
 import app.pricewatch.data.model.Candle
 import app.pricewatch.data.model.ChangeBasis
-import app.pricewatch.data.model.ChartRange
 import app.pricewatch.data.model.DataException
 import app.pricewatch.data.model.ErrorKind
 import app.pricewatch.data.model.Provider
@@ -101,34 +102,33 @@ class TwelveDataSource(
     }
   }
 
-  override suspend fun history(asset: Asset, range: ChartRange): List<Candle> {
-    val spec = seriesSpec(range)
-    val startDate = Instant.ofEpochMilli(clock()).atZone(ZoneOffset.UTC).toLocalDate().minusDays(spec.lookbackDays)
-    val series = timeSeries(asset, spec.interval, startDate) ?: return emptyList()
-    val candles = series.values.mapNotNull { it.toCandle() }.sortedBy { it.timeMillis }
-    if (range != ChartRange.DAY) return candles
-    // A trading day is a calendar day where the exchange is, not in UTC.
-    val exchangeZone =
-      series.meta?.exchangeTimezone?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneOffset.UTC
-    return latestSession(candles, asset.type, exchangeZone)
+  override suspend fun bars(asset: Asset, resolution: Resolution, fromMillis: Long): Bars {
+    val from = Instant.ofEpochMilli(fromMillis).atZone(ZoneOffset.UTC)
+    val start =
+      when (resolution) {
+        Resolution.D1 -> from.toLocalDate().toString()
+        else -> START_TIME.format(from)
+      }
+    val series = timeSeries(asset, interval(resolution), start) ?: return Bars(emptyList())
+    return Bars(series.values.mapNotNull { it.toCandle() }.sortedBy { it.timeMillis }, series.meta?.exchangeTimezone)
   }
 
-  override suspend fun dailyCloses(asset: Asset, from: LocalDate): List<Candle> {
-    val today = Instant.ofEpochMilli(clock()).atZone(ZoneOffset.UTC).toLocalDate()
-    if (from.isAfter(today)) return emptyList()
-    val series = timeSeries(asset, "1day", from) ?: return emptyList()
-    return series.values.mapNotNull { it.toCandle() }.sortedBy { it.timeMillis }
-  }
+  private fun interval(resolution: Resolution) =
+    when (resolution) {
+      Resolution.M5 -> "5min"
+      Resolution.H1 -> "1h"
+      Resolution.D1 -> "1day"
+    }
 
   /** One `time_series` request, one credit. Null when the provider has no bars for the dates. */
-  private suspend fun timeSeries(asset: Asset, interval: String, startDate: LocalDate): TimeSeriesDto? {
+  private suspend fun timeSeries(asset: Asset, interval: String, startDate: String): TimeSeriesDto? {
     val root =
       fetch(
         "time_series",
         listOf(
           "symbol" to requestSymbol(asset),
           "interval" to interval,
-          "start_date" to startDate.toString(),
+          "start_date" to startDate,
           "outputsize" to "5000",
           "order" to "asc",
           // Without this, bar times come in each market's own zone (Sydney time for forex).
@@ -261,19 +261,6 @@ class TwelveDataSource(
       throw DataException(ErrorKind.SERVER, "Unexpected response from Twelve Data", e)
     }
 
-  private class SeriesSpec(val interval: String, val lookbackDays: Long)
-
-  private fun seriesSpec(range: ChartRange): SeriesSpec =
-    when (range) {
-      // Five days back so that "today" still finds the last session after a long weekend.
-      ChartRange.DAY -> SeriesSpec("5min", 5)
-      ChartRange.WEEK -> SeriesSpec("15min", 7)
-      ChartRange.MONTH -> SeriesSpec("1h", 31)
-      ChartRange.QUARTER -> SeriesSpec("1day", 92)
-      ChartRange.YEAR -> SeriesSpec("1day", 366)
-      ChartRange.FIVE_YEARS -> SeriesSpec("1week", 5 * 366)
-    }
-
   @Serializable
   private class QuoteDto(
     val currency: String? = null,
@@ -392,16 +379,6 @@ class TwelveDataSource(
         }
         .getOrNull()
 
-    /** Narrows several days of intraday bars to the most recent session (or 24 hours). */
-    internal fun latestSession(candles: List<Candle>, type: AssetType, zone: ZoneId): List<Candle> {
-      val last = candles.lastOrNull() ?: return candles
-      return if (type.hasSessions) {
-        val day = Instant.ofEpochMilli(last.timeMillis).atZone(zone).toLocalDate()
-        candles.filter { Instant.ofEpochMilli(it.timeMillis).atZone(zone).toLocalDate() == day }
-      } else {
-        candles.filter { it.timeMillis >= last.timeMillis - 24 * 60 * 60 * 1000L }
-      }
-    }
   }
 }
 
@@ -413,3 +390,7 @@ internal val LenientJson = Json {
 }
 
 internal fun String?.number(): Double? = this?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() }
+
+/** Twelve Data's `start_date` for intraday bars, in UTC (the requests ask for UTC times). */
+private val START_TIME = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+

@@ -13,13 +13,22 @@ import app.pricewatch.PriceWatchApplication
 import app.pricewatch.data.model.DataException
 import java.util.concurrent.TimeUnit
 
-/** Updates the balance in the background, on the schedule chosen in Settings. */
+/**
+ * The background job, on the schedule chosen in Settings: brings every watchlist asset's daily
+ * history up to date, records the portfolio's balance, and trims old fine-grained bars. Finer tiers
+ * are only fetched when a chart is opened, to keep requests to the free sources down.
+ */
 class BalanceWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
   override suspend fun doWork(): Result {
     val app = applicationContext as? PriceWatchApplication ?: return Result.failure()
+    val container = app.container
     return try {
-      val update = app.container.balanceUpdater.update()
+      // The balance first: it brings held assets' daily history up to date, so the sync of the
+      // whole watchlist after it finds those fresh and does not ask for them again.
+      val update = container.balanceUpdater.update()
+      container.syncDailyHistory()
+      container.priceHistory.trim()
       if (update.failed.isNotEmpty()) Log.w(TAG, "Could not update ${update.failed.map { it.symbol }}; next run retries")
       Result.success()
     } catch (e: DataException) {
