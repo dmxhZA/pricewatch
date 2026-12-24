@@ -121,15 +121,21 @@ class AppFlowTest {
   private val app: TestApplication
     get() = compose.activity.application as TestApplication
 
-  /** View models wait in real time (typing pause, rate limit); let that time pass. */
+  /**
+   * View models wait in their own time (typing pause, rate limit), which idling the main looper
+   * moves on; the database and the writer work on real threads, which need real time. The limit is
+   * in real time, so a slow machine (CI) gets as long as a fast one.
+   */
   private fun waitFor(description: String, condition: () -> Boolean) {
-    // Up to about 30 s: a first download of the 5-minute tier takes several requests.
-    repeat(300) {
+    // Up to 30 s: a first download of the 5-minute tier takes several requests.
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+    while (true) {
       compose.waitForIdle()
       if (condition()) return
+      if (System.nanoTime() > deadline) fail("Timed out waiting for $description")
       ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+      Thread.sleep(10)
     }
-    fail("Timed out waiting for $description")
   }
 
   private fun waitForText(text: String) =
