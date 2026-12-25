@@ -2,6 +2,7 @@ package app.pricewatch.data.store
 
 import app.pricewatch.data.db.DbWriter
 import app.pricewatch.data.export.BackupScope
+import app.pricewatch.data.security.PortfolioLock
 import app.pricewatch.data.model.AssetGroup
 import app.pricewatch.data.news.NewsSource
 import kotlinx.coroutines.flow.Flow
@@ -34,6 +35,8 @@ data class Settings(
   val backupScope: BackupScope = BackupScope.WATCHLIST,
   /** Whether the last backup was protected with a password (never the password itself). */
   val backupProtected: Boolean = false,
+  /** When Portfolio asks for the phone's lock; off by default. A setting of this phone, never in backups. */
+  val portfolioLock: PortfolioLock = PortfolioLock.OFF,
 ) {
   companion object {
     const val DEFAULT_BALANCE_CURRENCY = "USD"
@@ -69,6 +72,8 @@ data class DevicePreferences(
   /** [BackupScope.fileTag] of the last backup. */
   val backupScope: String = BackupScope.WATCHLIST.fileTag,
   val backupProtected: Boolean = false,
+  /** [PortfolioLock] by name. */
+  val portfolioLock: String = PortfolioLock.OFF.name,
 
   /**
    * The API key as version 1.1 stored it, in the clear. It is only here until it is settled (see
@@ -102,6 +107,7 @@ class SettingsStore(
           preferences.value.value.balanceParallelism.coerceIn(Settings.BALANCE_PARALLELISM_RANGE),
         backupScope = BackupScope.entries.firstOrNull { it.fileTag == preferences.value.value.backupScope } ?: BackupScope.WATCHLIST,
         backupProtected = preferences.value.value.backupProtected,
+        portfolioLock = PortfolioLock.entries.firstOrNull { it.name == preferences.value.value.portfolioLock } ?: PortfolioLock.OFF,
       )
     )
 
@@ -168,6 +174,11 @@ class SettingsStore(
   val balanceUpdatedAt: Flow<Long?> = preferences.value.map { it.balanceUpdatedAtMillis }.distinctUntilChanged()
 
   fun setBalanceUpdatedAt(millis: Long) = preferences.update { it.copy(balanceUpdatedAtMillis = millis) }
+
+  fun setPortfolioLock(lock: PortfolioLock) {
+    _settings.update { it.copy(portfolioLock = lock) }
+    preferences.update { it.copy(portfolioLock = lock.name) }
+  }
 
   /** Remembers the choices of a backup, to offer them again. */
   fun setBackupChoice(scope: BackupScope, protected: Boolean) {

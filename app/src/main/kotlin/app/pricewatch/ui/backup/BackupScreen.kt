@@ -63,6 +63,8 @@ import app.pricewatch.data.model.Asset
 import app.pricewatch.data.model.AssetType
 import app.pricewatch.data.model.Provider
 import app.pricewatch.ui.common.appContainer
+import app.pricewatch.ui.lock.rememberUnlockRequest
+import app.pricewatch.ui.lock.whenUnlocked
 import app.pricewatch.ui.theme.PriceWatchTheme
 
 /** Passwords shorter than this get a warning; they are allowed. */
@@ -88,6 +90,9 @@ fun BackupRoute(onBack: () -> Unit) {
       )
     }
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  // A full backup holds the portfolio, and a full restore replaces it: both ask for the lock.
+  val unlock = rememberUnlockRequest()
+  val guard = container.portfolioGuard
   val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip"), viewModel::save)
   val openLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), viewModel::open)
   BackupScreen(
@@ -95,13 +100,19 @@ fun BackupRoute(onBack: () -> Unit) {
     onScopeChange = viewModel::setScope,
     onProtectChange = viewModel::setProtect,
     onSave = { password ->
-      viewModel.prepareSave(password)
-      saveLauncher.launch(viewModel.suggestedFileName())
+      val save = {
+        viewModel.prepareSave(password)
+        saveLauncher.launch(viewModel.suggestedFileName())
+      }
+      if (state.scope == BackupScope.ALL) unlock.whenUnlocked(guard, save, onDenied = { password?.fill('\u0000') }) else save()
     },
     // Some file managers label zips as plain binary files.
     onChooseBackup = { openLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
     onUnlock = viewModel::unlock,
-    onRestore = viewModel::restore,
+    onRestore = {
+      val plan = (state.restore as? RestoreStep.Ready)?.plan
+      if (plan?.scope == BackupScope.ALL) unlock.whenUnlocked(guard, viewModel::restore) else viewModel.restore()
+    },
     onCancelRestore = viewModel::cancelRestore,
     onMessageShown = viewModel::messageShown,
     onBack = onBack,

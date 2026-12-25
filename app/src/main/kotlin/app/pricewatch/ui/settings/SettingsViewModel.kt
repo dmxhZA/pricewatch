@@ -8,6 +8,7 @@ import app.pricewatch.data.news.NewsSource
 import app.pricewatch.data.source.ApiUsage
 import app.pricewatch.data.source.TwelveDataSource
 import app.pricewatch.data.store.Settings
+import app.pricewatch.data.security.PortfolioLock
 import app.pricewatch.data.store.SettingsStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +56,9 @@ class SettingsViewModel(private val store: SettingsStore, private val twelveData
   fun setBalanceUpdateHours(hours: Int) = store.setBalanceUpdateHours(hours)
 
   fun setBalanceParallelism(requests: Int) = store.setBalanceParallelism(requests)
+
+  /** Only after the phone's lock was entered; see SettingsRoute. */
+  fun setPortfolioLock(lock: PortfolioLock) = store.setPortfolioLock(lock)
 
   fun checkKey() {
     checkJob?.cancel()

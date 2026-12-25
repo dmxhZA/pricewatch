@@ -1,0 +1,67 @@
+package app.pricewatch.ui.lock
+
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
+import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+
+enum class UnlockResult {
+  UNLOCKED,
+  /** The user closed the prompt, or it was interrupted. */
+  CANCELLED,
+  /** The phone has no screen lock and no fingerprint or face to unlock with. */
+  UNAVAILABLE,
+}
+
+/** Asks for the phone's own lock. An interface, so tests can answer without a real prompt. */
+interface Unlocker {
+  /** Whether the phone has a screen lock (PIN, pattern, password) or a fingerprint or face set up. */
+  fun isAvailable(context: Context): Boolean
+
+  fun unlock(activity: FragmentActivity, title: String, subtitle: String, onResult: (UnlockResult) -> Unit)
+}
+
+/**
+ * Android's standard prompt: fingerprint or face, or the phone's PIN, pattern or password. This is
+ * a lock on the screen, not a key for encryption, so face unlock counts too (class 2, "weak"); with
+ * the device credential allowed, it works on every Android version the app supports.
+ */
+class BiometricUnlocker : Unlocker {
+  private val authenticators = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
+
+  override fun isAvailable(context: Context): Boolean =
+    BiometricManager.from(context).canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
+
+  override fun unlock(activity: FragmentActivity, title: String, subtitle: String, onResult: (UnlockResult) -> Unit) {
+    if (!isAvailable(activity)) return onResult(UnlockResult.UNAVAILABLE)
+    val prompt =
+      BiometricPrompt(
+        activity,
+        ContextCompat.getMainExecutor(activity),
+        object : BiometricPrompt.AuthenticationCallback() {
+          override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onResult(UnlockResult.UNLOCKED)
+
+          // Closed, cancelled, too many tries: the user can try again from the screen.
+          override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = onResult(UnlockResult.CANCELLED)
+
+          // A finger not recognised: the prompt stays open for another try.
+          override fun onAuthenticationFailed() {}
+        },
+      )
+    prompt.authenticate(
+      BiometricPrompt.PromptInfo.Builder().setTitle(title).setSubtitle(subtitle).setAllowedAuthenticators(authenticators).build()
+    )
+  }
+}
+
+/** The activity behind a Compose context, which the prompt needs. */
+tailrec fun Context.fragmentActivity(): FragmentActivity? =
+  when (this) {
+    is FragmentActivity -> this
+    is ContextWrapper -> baseContext.fragmentActivity()
+    else -> null
+  }

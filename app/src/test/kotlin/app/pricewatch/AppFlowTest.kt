@@ -28,11 +28,14 @@ import app.pricewatch.data.news.GoogleNews
 import app.pricewatch.data.news.YahooNews
 import app.pricewatch.testing.FakeCipher
 import app.pricewatch.testing.FakeHttp
+import app.pricewatch.testing.FakeUnlocker
 import app.pricewatch.testing.Request
 import app.pricewatch.testing.fixture
 import app.pricewatch.testing.ok
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
+import app.pricewatch.data.security.PortfolioLock
+import app.pricewatch.ui.lock.UnlockResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -48,6 +51,9 @@ import org.robolectric.shadows.ShadowLooper
 class TestApplication : PriceWatchApplication() {
   val http = FakeHttp(::recordedBackend)
 
+  /** Stands in for the phone's fingerprint and PIN prompt. */
+  val unlocker = FakeUnlocker()
+
   /** The app's clock; starts at the recordings' time, and tests move it forward. */
   @Volatile var now = RECORDED_AT
 
@@ -57,6 +63,7 @@ class TestApplication : PriceWatchApplication() {
       storageDir = Files.createTempDirectory("pricewatch-test").toFile(),
       http = http,
       cipher = FakeCipher(),
+      unlocker = unlocker,
       // The recorded answers are from mid-November 2026; stored history is read relative to now.
       clock = { now },
     )
@@ -436,6 +443,60 @@ class AppFlowTest {
     compose.onNode(hasText("Portfolio") and isSelectable()).assertIsSelected()
     openTab("Watchlist")
     waitForText("68,161.53")
+  }
+
+  @Test
+  fun `a locked portfolio shows nothing until the phone's lock is entered`() {
+    addEtherFromSearch()
+    waitForText("68,161.53")
+    openTab("Portfolio")
+    compose.onNode(hasSetTextAction()).performTextInput("2.5")
+    waitForText("170,403.83")
+
+    // Turning the lock on asks for the phone's lock once.
+    compose.onNodeWithContentDescription("Settings").performClick()
+    compose.onNodeWithText("When you leave the app").performScrollTo().performClick()
+    assertEquals(1, app.unlocker.asked)
+    assertEquals(PortfolioLock.ON_LEAVE, app.container.settingsStore.settings.value.portfolioLock)
+    pressBack()
+    waitForText("170,403.83") // just unlocked: no second prompt
+    assertEquals(1, app.unlocker.asked)
+
+    // Leaving the app locks it; coming back asks on its own. Cancelled: nothing shows.
+    app.unlocker.answers += UnlockResult.CANCELLED
+    compose.runOnUiThread { app.container.portfolioGuard.onAppHidden() }
+    waitForText("Portfolio is locked")
+    assertEquals(2, app.unlocker.asked)
+    assertTrue(!exists("170,403.83"))
+
+    // The button asks again.
+    compose.onNodeWithText("Unlock").performClick()
+    waitForText("170,403.83")
+    assertEquals(3, app.unlocker.asked)
+  }
+
+  @Test
+  fun `the lock cannot be turned on without a screen lock on the phone`() {
+    app.unlocker.available = false
+    compose.onNodeWithContentDescription("Settings").performClick()
+    compose.onNodeWithText("Every time you open Portfolio").performScrollTo().performClick()
+
+    waitForText("Set a screen lock on your phone first: a PIN, pattern, password or fingerprint.")
+    assertEquals(PortfolioLock.OFF, app.container.settingsStore.settings.value.portfolioLock)
+    assertEquals(0, app.unlocker.asked)
+  }
+
+  @Test
+  fun `a full backup asks for the lock while the portfolio is locked`() {
+    app.container.settingsStore.setPortfolioLock(PortfolioLock.ON_LEAVE)
+    app.unlocker.answers += UnlockResult.CANCELLED
+    compose.onNodeWithContentDescription("Settings").performClick()
+    compose.onNodeWithText("Back up & restore").performScrollTo().performClick()
+    compose.onNodeWithText("Everything").performClick()
+    compose.onNodeWithText("Save backup").performClick()
+
+    assertEquals("asked before the file picker", 1, app.unlocker.asked)
+    assertEquals(null, Shadows.shadowOf(app).nextStartedActivity)
   }
 
   @Test
