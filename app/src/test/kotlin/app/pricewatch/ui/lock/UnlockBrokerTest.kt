@@ -26,4 +26,11 @@ class UnlockBrokerTest {
     assertEquals(UnlockResult.UNLOCKED, broker.take("save#1"))
     assertNull(broker.take("save#1"))
   }
+
+  @Test
+  fun `only a clear no from the phone means there is no screen lock`() {
+    assertFalse(hasScreenLock(isDeviceSecure = false))
+    assertTrue(hasScreenLock(isDeviceSecure = true))
+    assertTrue("the lock service could not be reached: a lock may exist, so the prompt is tried", hasScreenLock(isDeviceSecure = null))
+  }
 }

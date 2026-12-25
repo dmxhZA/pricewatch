@@ -39,7 +39,7 @@ class BiometricUnlocker : Unlocker {
 
   // Not BiometricManager.canAuthenticate: it also fails when the fingerprint service has a hiccup,
   // which must not read as "no screen lock".
-  override fun isAvailable(context: Context): Boolean = context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+  override fun isAvailable(context: Context): Boolean = hasScreenLock(context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure)
 
   override fun unlock(activity: FragmentActivity, title: String, subtitle: String, onResult: (UnlockResult) -> Unit) {
     if (!isAvailable(activity)) return onResult(UnlockResult.UNAVAILABLE)
@@ -62,6 +62,13 @@ class BiometricUnlocker : Unlocker {
     )
   }
 }
+
+/**
+ * Whether there is a screen lock to ask for, from `KeyguardManager.isDeviceSecure`. Only a clear
+ * "no" counts as none: without an answer (the service could not be reached) a lock may well exist,
+ * so the prompt is tried, and if it fails that is a refusal, never a way around the lock.
+ */
+internal fun hasScreenLock(isDeviceSecure: Boolean?): Boolean = isDeviceSecure != false
 
 /** The activity behind a Compose context, which the prompt needs. */
 tailrec fun Context.fragmentActivity(): FragmentActivity? =
