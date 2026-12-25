@@ -64,7 +64,9 @@ import app.pricewatch.data.model.AssetType
 import app.pricewatch.data.model.Provider
 import app.pricewatch.ui.common.appContainer
 import app.pricewatch.ui.lock.rememberUnlockRequest
-import app.pricewatch.ui.lock.whenUnlocked
+import app.pricewatch.ui.lock.UnlockOutcome
+import app.pricewatch.ui.lock.UnlockResult
+import app.pricewatch.ui.lock.rememberRequestName
 import app.pricewatch.ui.theme.PriceWatchTheme
 
 /** Passwords shorter than this get a warning; they are allowed. */
@@ -95,23 +97,40 @@ fun BackupRoute(onBack: () -> Unit) {
   val guard = container.portfolioGuard
   val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip"), viewModel::save)
   val openLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), viewModel::open)
+  // Outcomes come to this screen as it is now, with its current file picker: the phone may have
+  // turned while the prompt was open. The backup's choices wait in the view model meanwhile.
+  val saveRequest = rememberRequestName("save-all")
+  val restoreRequest = rememberRequestName("restore-all")
+  UnlockOutcome(saveRequest) { result ->
+    when (result) {
+      UnlockResult.UNLOCKED -> {
+        guard.unlock()
+        saveLauncher.launch(viewModel.suggestedFileName())
+      }
+      // No screen lock on the phone: nothing to ask for, as turning the lock off would allow.
+      UnlockResult.UNAVAILABLE -> saveLauncher.launch(viewModel.suggestedFileName())
+      UnlockResult.CANCELLED -> viewModel.save(null) // drops the waiting choices and password
+    }
+  }
+  UnlockOutcome(restoreRequest) { result ->
+    if (result == UnlockResult.UNLOCKED) guard.unlock()
+    if (result != UnlockResult.CANCELLED) viewModel.restore()
+  }
   BackupScreen(
     state = state,
     onScopeChange = viewModel::setScope,
     onProtectChange = viewModel::setProtect,
     onSave = { password ->
-      val save = {
-        viewModel.prepareSave(password)
-        saveLauncher.launch(viewModel.suggestedFileName())
-      }
-      if (state.scope == BackupScope.ALL) unlock.whenUnlocked(guard, save, onDenied = { password?.fill('\u0000') }) else save()
+      viewModel.prepareSave(password)
+      if (state.scope == BackupScope.ALL && guard.isLocked() && unlock.available) unlock.ask(saveRequest)
+      else saveLauncher.launch(viewModel.suggestedFileName())
     },
     // Some file managers label zips as plain binary files.
     onChooseBackup = { openLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
     onUnlock = viewModel::unlock,
     onRestore = {
       val plan = (state.restore as? RestoreStep.Ready)?.plan
-      if (plan?.scope == BackupScope.ALL) unlock.whenUnlocked(guard, viewModel::restore) else viewModel.restore()
+      if (plan?.scope == BackupScope.ALL && guard.isLocked() && unlock.available) unlock.ask(restoreRequest) else viewModel.restore()
     },
     onCancelRestore = viewModel::cancelRestore,
     onMessageShown = viewModel::messageShown,

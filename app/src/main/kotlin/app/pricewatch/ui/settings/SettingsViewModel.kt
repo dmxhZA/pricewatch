@@ -9,6 +9,7 @@ import app.pricewatch.data.source.ApiUsage
 import app.pricewatch.data.source.TwelveDataSource
 import app.pricewatch.data.store.Settings
 import app.pricewatch.data.security.PortfolioLock
+import java.io.IOException
 import app.pricewatch.data.store.SettingsStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,8 +58,19 @@ class SettingsViewModel(private val store: SettingsStore, private val twelveData
 
   fun setBalanceParallelism(requests: Int) = store.setBalanceParallelism(requests)
 
-  /** Only after the phone's lock was entered; see SettingsRoute. */
-  fun setPortfolioLock(lock: PortfolioLock) = store.setPortfolioLock(lock)
+  /**
+   * Only after the phone's lock was entered; see SettingsRoute. Saved before it counts: a lock that
+   * only looked on, and was off again after a restart, would be worse than an error.
+   */
+  fun setPortfolioLock(lock: PortfolioLock, onFailed: () -> Unit) {
+    viewModelScope.launch {
+      try {
+        store.setPortfolioLock(lock)
+      } catch (_: IOException) {
+        onFailed()
+      }
+    }
+  }
 
   fun checkKey() {
     checkJob?.cancel()

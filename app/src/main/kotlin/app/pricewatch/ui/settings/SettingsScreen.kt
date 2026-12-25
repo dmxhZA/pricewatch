@@ -63,6 +63,8 @@ import app.pricewatch.data.source.TwelveDataSource
 import app.pricewatch.data.security.PortfolioLock
 import app.pricewatch.data.store.Settings
 import app.pricewatch.ui.lock.UnlockResult
+import app.pricewatch.ui.lock.UnlockOutcome
+import app.pricewatch.ui.lock.rememberRequestName
 import app.pricewatch.ui.lock.rememberUnlockRequest
 import app.pricewatch.ui.common.appContainer
 import app.pricewatch.ui.common.shortMessage
@@ -75,7 +77,20 @@ fun SettingsRoute(onBack: () -> Unit, onAbout: () -> Unit, onBackup: () -> Unit 
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val unlock = rememberUnlockRequest()
-  var lockNote by remember { mutableStateOf<String?>(null) }
+  var lockNote by rememberSaveable { mutableStateOf<String?>(null) }
+  // The choice waiting for the phone's lock; kept if the phone turns while the prompt is open.
+  val lockRequest = rememberRequestName("settings-lock")
+  var pendingLock by rememberSaveable { mutableStateOf<String?>(null) }
+  fun applyLock(lock: PortfolioLock) =
+    viewModel.setPortfolioLock(lock, onFailed = { lockNote = "Couldn't save the setting, so it stays as it was. Try again." })
+  UnlockOutcome(lockRequest) { result ->
+    val lock = pendingLock?.let { name -> PortfolioLock.entries.firstOrNull { it.name == name } }
+    pendingLock = null
+    if (result == UnlockResult.UNLOCKED && lock != null) {
+      container.portfolioGuard.unlock()
+      applyLock(lock)
+    }
+  }
   SettingsScreen(
     state = state,
     onApiKeyChange = viewModel::setApiKey,
@@ -95,15 +110,12 @@ fun SettingsRoute(onBack: () -> Unit, onAbout: () -> Unit, onBackup: () -> Unit 
         lock.enabled && !unlock.available ->
           lockNote = "Set a screen lock on your phone first: a PIN, pattern, password or fingerprint."
         // Nothing to ask for: anyone holding the phone could set a lock and get in anyway.
-        !unlock.available -> viewModel.setPortfolioLock(lock)
+        !unlock.available -> applyLock(lock)
         // Any change is confirmed with the phone's lock, so someone else can't loosen it.
-        else ->
-          unlock.request("Change the Portfolio lock", "Confirm it's you") { result ->
-            if (result == UnlockResult.UNLOCKED) {
-              viewModel.setPortfolioLock(lock)
-              container.portfolioGuard.unlock()
-            }
-          }
+        else -> {
+          pendingLock = lock.name
+          unlock.ask(lockRequest, "Change the Portfolio lock", "Confirm it's you")
+        }
       }
     },
     onAbout = onAbout,

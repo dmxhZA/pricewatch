@@ -2,6 +2,7 @@ package app.pricewatch
 
 import android.app.Application
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import app.pricewatch.data.MarketRepository
 import app.pricewatch.data.balance.AssetRemoval
@@ -13,6 +14,7 @@ import app.pricewatch.data.db.DbWriter
 import app.pricewatch.data.export.Exporter
 import app.pricewatch.data.security.PortfolioGuard
 import app.pricewatch.ui.lock.BiometricUnlocker
+import app.pricewatch.ui.lock.UnlockBroker
 import app.pricewatch.ui.lock.Unlocker
 import app.pricewatch.data.export.Importer
 import app.pricewatch.data.history.PriceHistory
@@ -66,6 +68,8 @@ class AppContainer(
   scheduleBalanceUpdates: ((Int) -> Unit)? = null,
   /** Asks for the phone's lock for Portfolio; tests answer without a prompt. */
   val unlocker: Unlocker = BiometricUnlocker(),
+  /** For how long the app was away: forward-only and counting sleep, unlike [clock]. */
+  elapsedClock: () -> Long = SystemClock::elapsedRealtime,
 ) {
   val database = PriceDatabase.open(context, File(storageDir, PriceDatabase.FILE_NAME))
 
@@ -94,7 +98,10 @@ class AppContainer(
   val watchlistStore = WatchlistStore(database.assets(), writer)
 
   /** Whether Portfolio is unlocked, when its lock is on. */
-  val portfolioGuard = PortfolioGuard({ settingsStore.settings.value.portfolioLock }, clock)
+  val portfolioGuard = PortfolioGuard({ settingsStore.settings.value.portfolioLock }, elapsedClock)
+
+  /** Unlock prompts and their outcomes, across the phone turning. */
+  val unlockBroker = UnlockBroker()
 
   val twelveData = TwelveDataSource(http, apiKey = { settingsStore.settings.value.twelveDataApiKey }, clock = clock)
 

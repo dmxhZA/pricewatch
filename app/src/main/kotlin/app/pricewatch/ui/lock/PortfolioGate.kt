@@ -28,6 +28,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,49 +42,66 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.withResumed
-import app.pricewatch.data.security.PortfolioGuard
 import app.pricewatch.ui.common.appContainer
 import app.pricewatch.ui.theme.PriceWatchTheme
 
-/** Asks for the phone's lock from a screen. [available] is checked again whenever the app resumes. */
-class UnlockRequest internal constructor(private val activity: FragmentActivity?, private val unlocker: Unlocker, val available: Boolean) {
-  fun request(title: String, subtitle: String, onResult: (UnlockResult) -> Unit) {
-    val activity = activity ?: return onResult(UnlockResult.UNAVAILABLE)
-    unlocker.unlock(activity, title, subtitle, onResult)
+/**
+ * Asks for the phone's lock from a screen. Outcomes come back through [UnlockOutcome] under the same
+ * purpose, never to a callback: the screen that asked may be rebuilt (the phone turned) before the
+ * answer. [available] is checked again whenever the app resumes.
+ */
+class UnlockRequest internal constructor(
+  private val activity: FragmentActivity?,
+  private val unlocker: Unlocker,
+  private val broker: UnlockBroker,
+  val available: Boolean,
+) {
+  /**
+   * Opens the prompt for [purpose], unless it is already open (after the phone turned). With
+   * [again], opens it anyway: the user asked from a button.
+   */
+  fun ask(purpose: String, title: String = UNLOCK_TITLE, subtitle: String = UNLOCK_SUBTITLE, again: Boolean = false) {
+    if (!broker.begin(purpose, again)) return
+    val activity = activity ?: return broker.deliver(purpose, UnlockResult.UNAVAILABLE)
+    unlocker.unlock(activity, title, subtitle) { broker.deliver(purpose, it) }
   }
 }
 
 @Composable
 fun rememberUnlockRequest(): UnlockRequest {
   val context = LocalContext.current
-  val unlocker = appContainer().unlocker
+  val container = appContainer()
+  val unlocker = container.unlocker
   // The screen lock can be set up or removed while the app is away.
   var available by remember { mutableStateOf(unlocker.isAvailable(context)) }
   LifecycleResumeEffect(unlocker) {
     available = unlocker.isAvailable(context)
     onPauseOrDispose {}
   }
-  return remember(context, unlocker, available) { UnlockRequest(context.fragmentActivity(), unlocker, available) }
+  return remember(context, unlocker, available) { UnlockRequest(context.fragmentActivity(), unlocker, container.unlockBroker, available) }
+}
+
+/** Runs [onResult] with the outcome of the request named [purpose], when it arrives, on the current screen. */
+@Composable
+fun UnlockOutcome(purpose: String, onResult: (UnlockResult) -> Unit) {
+  val broker = appContainer().unlockBroker
+  val outcomes by broker.outcomes.collectAsState()
+  val current by rememberUpdatedState(onResult)
+  LaunchedEffect(outcomes, purpose) { broker.take(purpose)?.let { current(it) } }
 }
 
 /**
- * Runs [action] once Portfolio is unlocked: at once if it is, or not locked at all; otherwise after
- * the phone's lock. A phone with no lock to ask for cannot keep anyone out, so [action] runs then
- * too, as turning the lock off would allow anyway. [onDenied] runs when the user closes the prompt.
+ * A name for this screen's requests that survives the phone turning but not leaving the screen, so
+ * an outcome for an earlier visit is never taken for a new request.
  */
-fun UnlockRequest.whenUnlocked(guard: PortfolioGuard, action: () -> Unit, onDenied: () -> Unit = {}) {
-  if (!guard.isLocked()) return action()
-  request(UNLOCK_TITLE, UNLOCK_SUBTITLE) { result ->
-    when (result) {
-      UnlockResult.UNLOCKED -> {
-        guard.unlock()
-        action()
-      }
-      UnlockResult.UNAVAILABLE -> action()
-      UnlockResult.CANCELLED -> onDenied()
-    }
-  }
+@Composable
+fun rememberRequestName(what: String): String {
+  val id = rememberSaveable { java.util.UUID.randomUUID().toString() }
+  return "$what#$id"
 }
+
+/** The Portfolio tab's own request: one at a time for the whole app. */
+private const val PORTFOLIO = "portfolio"
 
 const val UNLOCK_TITLE = "Unlock Portfolio"
 const val UNLOCK_SUBTITLE = "Your holdings are protected with your phone's lock"
@@ -101,28 +120,26 @@ fun PortfolioGate(contentWindowInsets: WindowInsets, content: @Composable () -> 
   } else {
     val guard = container.portfolioGuard
     SecureWindow()
-    DisposableEffect(guard) { onDispose { guard.onPortfolioClosed() } }
+    val activity = LocalContext.current.activity()
+    // Turning the phone rebuilds the screen: that is not closing Portfolio.
+    DisposableEffect(guard) { onDispose { if (activity?.isChangingConfigurations != true) guard.onPortfolioClosed() } }
     val unlocked by guard.unlocked.collectAsState()
     if (unlocked) {
       content()
     } else {
       val unlock = rememberUnlockRequest()
       val locks by guard.locks.collectAsState()
-      var asking by remember { mutableStateOf(false) }
-      val ask = {
-        if (!asking) {
-          asking = true
-          unlock.request(UNLOCK_TITLE, UNLOCK_SUBTITLE) { result ->
-            asking = false
-            if (result == UnlockResult.UNLOCKED) guard.unlock()
-          }
-        }
-      }
+      UnlockOutcome(PORTFOLIO) { result -> if (result == UnlockResult.UNLOCKED) guard.unlock() }
       val lifecycle = LocalLifecycleOwner.current.lifecycle
       // Only once the app is in front: a prompt cannot open behind the lock screen or another app.
-      LaunchedEffect(locks, unlock.available) { if (unlock.available) lifecycle.withResumed { ask() } }
+      LaunchedEffect(locks, unlock.available) { if (unlock.available) lifecycle.withResumed { unlock.ask(PORTFOLIO) } }
       val context = LocalContext.current
-      LockedScreen(unlock.available, onUnlock = ask, onOpenPhoneSettings = { context.openSecuritySettings() }, Modifier.windowInsetsPadding(contentWindowInsets))
+      LockedScreen(
+        unlock.available,
+        onUnlock = { unlock.ask(PORTFOLIO, again = true) },
+        onOpenPhoneSettings = { context.openSecuritySettings() },
+        Modifier.windowInsetsPadding(contentWindowInsets),
+      )
     }
   }
 }

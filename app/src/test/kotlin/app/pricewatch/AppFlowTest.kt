@@ -34,6 +34,7 @@ import app.pricewatch.testing.fixture
 import app.pricewatch.testing.ok
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
 import app.pricewatch.data.security.PortfolioLock
 import app.pricewatch.ui.lock.UnlockResult
 import org.junit.Assert.assertEquals
@@ -54,13 +55,15 @@ class TestApplication : PriceWatchApplication() {
   /** Stands in for the phone's fingerprint and PIN prompt. */
   val unlocker = FakeUnlocker()
 
+  val storageDir: java.io.File = Files.createTempDirectory("pricewatch-test").toFile()
+
   /** The app's clock; starts at the recordings' time, and tests move it forward. */
   @Volatile var now = RECORDED_AT
 
   override val container: AppContainer by lazy {
     AppContainer(
       context = this,
-      storageDir = Files.createTempDirectory("pricewatch-test").toFile(),
+      storageDir = storageDir,
       http = http,
       cipher = FakeCipher(),
       unlocker = unlocker,
@@ -457,7 +460,8 @@ class AppFlowTest {
     compose.onNodeWithContentDescription("Settings").performClick()
     compose.onNodeWithText("When you leave the app").performScrollTo().performClick()
     assertEquals(1, app.unlocker.asked)
-    assertEquals(PortfolioLock.ON_LEAVE, app.container.settingsStore.settings.value.portfolioLock)
+    // Counted once the file is saved.
+    waitFor("the setting saved") { app.container.settingsStore.settings.value.portfolioLock == PortfolioLock.ON_LEAVE }
     pressBack()
     waitForText("170,403.83") // just unlocked: no second prompt
     assertEquals(1, app.unlocker.asked)
@@ -488,7 +492,7 @@ class AppFlowTest {
 
   @Test
   fun `a full backup asks for the lock while the portfolio is locked`() {
-    app.container.settingsStore.setPortfolioLock(PortfolioLock.ON_LEAVE)
+    runBlocking { app.container.settingsStore.setPortfolioLock(PortfolioLock.ON_LEAVE) }
     app.unlocker.answers += UnlockResult.CANCELLED
     compose.onNodeWithContentDescription("Settings").performClick()
     compose.onNodeWithText("Back up & restore").performScrollTo().performClick()
@@ -497,6 +501,67 @@ class AppFlowTest {
 
     assertEquals("asked before the file picker", 1, app.unlocker.asked)
     assertEquals(null, Shadows.shadowOf(app).nextStartedActivity)
+  }
+
+  @Test
+  fun `turning the phone while the lock is asked for a full backup opens the file picker once unlocked`() {
+    runBlocking { app.container.settingsStore.setPortfolioLock(PortfolioLock.ON_LEAVE) }
+    compose.onNodeWithContentDescription("Settings").performClick()
+    compose.onNodeWithText("Back up & restore").performScrollTo().performClick()
+    compose.onNodeWithText("Everything").performClick()
+    app.unlocker.hold = true
+    compose.onNodeWithText("Save backup").performClick()
+    assertEquals(1, app.unlocker.asked)
+
+    compose.activityRule.scenario.recreate()
+    compose.waitForIdle()
+    assertEquals("no second prompt after turning", 1, app.unlocker.asked)
+
+    compose.runOnUiThread { app.unlocker.held!!(UnlockResult.UNLOCKED) }
+    compose.waitForIdle()
+    assertEquals(Intent.ACTION_CREATE_DOCUMENT, Shadows.shadowOf(app).nextStartedActivity?.action)
+  }
+
+  @Test
+  fun `turning the phone with every-time locking keeps an unlocked portfolio open`() {
+    addEtherFromSearch()
+    waitForText("68,161.53")
+    runBlocking { app.container.settingsStore.setPortfolioLock(PortfolioLock.EVERY_TIME) }
+    openTab("Portfolio")
+    compose.onNode(hasSetTextAction()).performTextInput("2.5")
+    waitForText("170,403.83")
+    val asked = app.unlocker.asked
+
+    compose.activityRule.scenario.recreate()
+    waitForText("170,403.83")
+    assertEquals(asked, app.unlocker.asked)
+  }
+
+  @Test
+  fun `the lock is not loosened when its prompt is closed`() {
+    runBlocking { app.container.settingsStore.setPortfolioLock(PortfolioLock.ON_LEAVE) }
+    app.unlocker.answers += UnlockResult.CANCELLED
+    compose.onNodeWithContentDescription("Settings").performClick()
+    compose.onNodeWithText("Off").performScrollTo().performClick()
+
+    assertEquals(1, app.unlocker.asked)
+    assertEquals(PortfolioLock.ON_LEAVE, app.container.settingsStore.settings.value.portfolioLock)
+  }
+
+  @Test
+  fun `a lock setting that cannot be saved is reported and stays as it was`() {
+    // A folder where the settings file belongs: it cannot be written.
+    app.container.settingsStore.settings.value
+    val file = java.io.File(app.storageDir, "settings.json")
+    file.delete()
+    file.mkdirs()
+    java.io.File(file, "in-the-way").writeText("x")
+
+    compose.onNodeWithContentDescription("Settings").performClick()
+    compose.onNodeWithText("When you leave the app").performScrollTo().performClick()
+
+    waitForText("Couldn't save the setting, so it stays as it was. Try again.")
+    assertEquals(PortfolioLock.OFF, app.container.settingsStore.settings.value.portfolioLock)
   }
 
   @Test

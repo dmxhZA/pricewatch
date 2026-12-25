@@ -1,8 +1,8 @@
 package app.pricewatch.ui.lock
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.ContextWrapper
-import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
@@ -13,13 +13,17 @@ enum class UnlockResult {
   UNLOCKED,
   /** The user closed the prompt, or it was interrupted. */
   CANCELLED,
-  /** The phone has no screen lock and no fingerprint or face to unlock with. */
+  /** The phone has no screen lock (PIN, pattern or password), so there is nothing to ask for. */
   UNAVAILABLE,
 }
 
 /** Asks for the phone's own lock. An interface, so tests can answer without a real prompt. */
 interface Unlocker {
-  /** Whether the phone has a screen lock (PIN, pattern, password) or a fingerprint or face set up. */
+  /**
+   * Whether the phone has a screen lock (PIN, pattern or password; a fingerprint or face needs one
+   * too). Only then is there something to ask for; a prompt that fails for any other reason is
+   * a refusal, never a way around the lock.
+   */
   fun isAvailable(context: Context): Boolean
 
   fun unlock(activity: FragmentActivity, title: String, subtitle: String, onResult: (UnlockResult) -> Unit)
@@ -33,8 +37,9 @@ interface Unlocker {
 class BiometricUnlocker : Unlocker {
   private val authenticators = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
 
-  override fun isAvailable(context: Context): Boolean =
-    BiometricManager.from(context).canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
+  // Not BiometricManager.canAuthenticate: it also fails when the fingerprint service has a hiccup,
+  // which must not read as "no screen lock".
+  override fun isAvailable(context: Context): Boolean = context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
 
   override fun unlock(activity: FragmentActivity, title: String, subtitle: String, onResult: (UnlockResult) -> Unit) {
     if (!isAvailable(activity)) return onResult(UnlockResult.UNAVAILABLE)

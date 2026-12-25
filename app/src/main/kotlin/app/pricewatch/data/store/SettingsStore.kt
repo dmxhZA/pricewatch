@@ -175,9 +175,20 @@ class SettingsStore(
 
   fun setBalanceUpdatedAt(millis: Long) = preferences.update { it.copy(balanceUpdatedAtMillis = millis) }
 
-  fun setPortfolioLock(lock: PortfolioLock) {
+  /**
+   * Saved before returning. If the file cannot be written, the setting goes back to what it was
+   * and [java.io.IOException] is thrown: the screen must not show a lock that a restart would lose.
+   */
+  suspend fun setPortfolioLock(lock: PortfolioLock) {
+    val previous = _settings.value.portfolioLock
     _settings.update { it.copy(portfolioLock = lock) }
-    preferences.update { it.copy(portfolioLock = lock.name) }
+    try {
+      preferences.save { it.copy(portfolioLock = lock.name) }
+    } catch (e: java.io.IOException) {
+      _settings.update { it.copy(portfolioLock = previous) }
+      preferences.update { it.copy(portfolioLock = previous.name) }
+      throw e
+    }
   }
 
   /** Remembers the choices of a backup, to offer them again. */

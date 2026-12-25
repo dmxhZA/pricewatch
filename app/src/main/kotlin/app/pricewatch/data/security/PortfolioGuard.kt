@@ -28,7 +28,11 @@ enum class PortfolioLock(
  */
 class PortfolioGuard(
   private val mode: () -> PortfolioLock,
-  private val clock: () -> Long = System::currentTimeMillis,
+  /**
+   * Time that only moves forward and counts sleep (`SystemClock.elapsedRealtime`), not the wall
+   * clock: setting the phone's time back must not shorten the grace time.
+   */
+  private val clock: () -> Long,
 ) {
   private val _unlocked = MutableStateFlow(false)
 
@@ -43,14 +47,14 @@ class PortfolioGuard(
   /** When the app last went out of sight; null while it is in sight. */
   private var hiddenAtMillis: Long? = null
 
-  /** When Portfolio was last unlocked. */
-  private var unlockedAtMillis: Long? = null
+  /** Unlocked since the app last went out of sight (the phone's PIN screen hides the app). */
+  private var unlockedWhileHidden = false
 
   fun isLocked(): Boolean = mode().enabled && !_unlocked.value
 
   /** After the phone's lock was entered. */
   fun unlock() {
-    unlockedAtMillis = clock()
+    if (hiddenAtMillis != null) unlockedWhileHidden = true
     _unlocked.value = true
   }
 
@@ -62,6 +66,7 @@ class PortfolioGuard(
   /** The app went out of sight: home, another app, or the screen turned off. */
   fun onAppHidden() {
     hiddenAtMillis = clock()
+    unlockedWhileHidden = false
     if (mode().graceMillis == 0L) lock()
   }
 
@@ -71,7 +76,7 @@ class PortfolioGuard(
     hiddenAtMillis = null
     val grace = mode().graceMillis ?: return
     // Unlocked while away: the phone's PIN screen is another app, so entering it hides this one.
-    if ((unlockedAtMillis ?: Long.MIN_VALUE) >= hiddenAt) return
+    if (unlockedWhileHidden) return
     if (clock() - hiddenAt >= grace) lock()
   }
 

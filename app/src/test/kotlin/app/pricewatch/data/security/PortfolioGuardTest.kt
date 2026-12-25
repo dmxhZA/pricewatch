@@ -64,6 +64,16 @@ class PortfolioGuardTest {
   }
 
   @Test
+  fun `an unlock just before leaving, in the same millisecond, still lets the grace time run out`() {
+    mode = PortfolioLock.AFTER_1_MIN
+    guard.unlock()
+    guard.onAppHidden() // same clock reading as the unlock
+    now += 60_000
+    guard.onAppShown()
+    assertTrue(guard.isLocked())
+  }
+
+  @Test
   fun `each lock is counted, so the screen asks again`() {
     assertEquals(0, guard.locks.value)
     guard.unlock()
