@@ -27,6 +27,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import app.pricewatch.data.model.Asset
 import app.pricewatch.ui.balance.BalanceRoute
 import app.pricewatch.ui.balance.BalanceScreen
+import app.pricewatch.ui.lock.PortfolioGate
 import app.pricewatch.ui.preview.PreviewData
 import app.pricewatch.ui.theme.PriceWatchTheme
 import app.pricewatch.ui.watchlist.WatchlistScreen
@@ -59,7 +60,7 @@ fun HomeRoute(onAdd: () -> Unit, onOpen: (Asset) -> Unit, onSettings: () -> Unit
             onEditingChange = { editing = it },
             contentWindowInsets = insets,
           )
-        HomeTab.PORTFOLIO -> BalanceRoute(onSettings = onSettings, contentWindowInsets = insets)
+        HomeTab.PORTFOLIO -> PortfolioGate(insets) { BalanceRoute(onSettings = onSettings, contentWindowInsets = insets) }
       }
     }
   }

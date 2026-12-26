@@ -90,7 +90,8 @@ class BackupViewModel(
     settings.setBackupChoice(state.value.scope, protect)
   }
 
-  fun suggestedFileName(): String = exporter.fileName(state.value.scope)
+  /** For the backup about to be saved, as chosen when Save was tapped. */
+  fun suggestedFileName(): String = exporter.fileName(pending?.scope ?: state.value.scope)
 
   /**
    * Keeps the current choices and [password] (null for none) for [save], which follows once the

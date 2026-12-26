@@ -102,6 +102,19 @@ sources, when prices and the portfolio history were last updated, and the privac
   request); crypto is free. Opening Portfolio or pressing **Update now** also refreshes the quotes
   of held assets that are due, at one credit each.
 
+### Portfolio lock
+
+**Settings → Portfolio → Lock Portfolio** asks for your fingerprint, face or phone PIN before
+Portfolio shows anything. It uses Android's standard prompt (`androidx.biometric`), so there is no
+separate password to remember; the phone needs a screen lock. Choose when it locks again: when you
+leave the app, 1 or 5 minutes after you leave, or every time you open Portfolio. Off by default.
+
+- Changing the setting asks for the phone's lock, so nobody else can loosen it.
+- While the lock is on, Portfolio stays out of screenshots and the recent-apps preview.
+- Saving an **Everything** backup and restoring a full one ask too, since both hold your portfolio.
+- It locks the screen, not the data: the background job keeps recording your balance. The data is
+  in the app's private storage, which Android keeps from other apps and encrypts with the phone.
+
 ## Releases
 
 What changed in each version is in [CHANGELOG.md](CHANGELOG.md).

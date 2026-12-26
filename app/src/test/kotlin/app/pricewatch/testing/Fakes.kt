@@ -54,3 +54,30 @@ fun twelveDataQuote(symbol: String, price: Double, previousClose: Double = price
     """"previous_close":"$previousClose","change":"${price - previousClose}",""" +
     """"percent_change":"${if (previousClose == 0.0) 0.0 else (price - previousClose) / previousClose * 100}",""" +
     """"is_market_open":$marketOpen}"""
+
+/** Answers the unlock prompt from [answers] (unlocked once they run out) and counts the asks. */
+class FakeUnlocker : app.pricewatch.ui.lock.Unlocker {
+  var available = true
+  val answers = ArrayDeque<app.pricewatch.ui.lock.UnlockResult>()
+  var asked = 0
+
+  /** When set, prompts stay open: their answers wait in [held], oldest first, until the test gives them. */
+  var hold = false
+  val held = mutableListOf<(app.pricewatch.ui.lock.UnlockResult) -> Unit>()
+
+  override fun isAvailable(context: android.content.Context) = available
+
+  override fun unlock(
+    activity: androidx.fragment.app.FragmentActivity,
+    title: String,
+    subtitle: String,
+    onResult: (app.pricewatch.ui.lock.UnlockResult) -> Unit,
+  ) {
+    asked++
+    if (hold) {
+      held += onResult
+      return
+    }
+    onResult(if (!available) app.pricewatch.ui.lock.UnlockResult.UNAVAILABLE else answers.removeFirstOrNull() ?: app.pricewatch.ui.lock.UnlockResult.UNLOCKED)
+  }
+}

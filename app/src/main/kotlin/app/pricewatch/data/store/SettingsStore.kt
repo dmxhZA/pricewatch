@@ -2,6 +2,7 @@ package app.pricewatch.data.store
 
 import app.pricewatch.data.db.DbWriter
 import app.pricewatch.data.export.BackupScope
+import app.pricewatch.data.security.PortfolioLock
 import app.pricewatch.data.model.AssetGroup
 import app.pricewatch.data.news.NewsSource
 import kotlinx.coroutines.flow.Flow
@@ -11,6 +12,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -34,6 +37,8 @@ data class Settings(
   val backupScope: BackupScope = BackupScope.WATCHLIST,
   /** Whether the last backup was protected with a password (never the password itself). */
   val backupProtected: Boolean = false,
+  /** When Portfolio asks for the phone's lock; off by default. A setting of this phone, never in backups. */
+  val portfolioLock: PortfolioLock = PortfolioLock.OFF,
 ) {
   companion object {
     const val DEFAULT_BALANCE_CURRENCY = "USD"
@@ -69,6 +74,8 @@ data class DevicePreferences(
   /** [BackupScope.fileTag] of the last backup. */
   val backupScope: String = BackupScope.WATCHLIST.fileTag,
   val backupProtected: Boolean = false,
+  /** [PortfolioLock] by name. */
+  val portfolioLock: String = PortfolioLock.OFF.name,
 
   /**
    * The API key as version 1.1 stored it, in the clear. It is only here until it is settled (see
@@ -102,6 +109,7 @@ class SettingsStore(
           preferences.value.value.balanceParallelism.coerceIn(Settings.BALANCE_PARALLELISM_RANGE),
         backupScope = BackupScope.entries.firstOrNull { it.fileTag == preferences.value.value.backupScope } ?: BackupScope.WATCHLIST,
         backupProtected = preferences.value.value.backupProtected,
+        portfolioLock = PortfolioLock.entries.firstOrNull { it.name == preferences.value.value.portfolioLock } ?: PortfolioLock.OFF,
       )
     )
 
@@ -168,6 +176,26 @@ class SettingsStore(
   val balanceUpdatedAt: Flow<Long?> = preferences.value.map { it.balanceUpdatedAtMillis }.distinctUntilChanged()
 
   fun setBalanceUpdatedAt(millis: Long) = preferences.update { it.copy(balanceUpdatedAtMillis = millis) }
+
+  /**
+   * Saved before returning. If the file cannot be written, the setting goes back to what it was
+   * and [java.io.IOException] is thrown: the screen must not show a lock that a restart would lose.
+   */
+  suspend fun setPortfolioLock(lock: PortfolioLock) =
+    // One change at a time, read to rollback: a failed older change must not undo a newer one.
+    portfolioLockChanges.withLock {
+      val previous = _settings.value.portfolioLock
+      _settings.update { it.copy(portfolioLock = lock) }
+      try {
+        // The file's copy is undone inside the save, before a background write can run.
+        preferences.save(rollback = { it.copy(portfolioLock = previous.name) }) { it.copy(portfolioLock = lock.name) }
+      } catch (e: java.io.IOException) {
+        _settings.update { it.copy(portfolioLock = previous) }
+        throw e
+      }
+    }
+
+  private val portfolioLockChanges = Mutex()
 
   /** Remembers the choices of a backup, to offer them again. */
   fun setBackupChoice(scope: BackupScope, protected: Boolean) {

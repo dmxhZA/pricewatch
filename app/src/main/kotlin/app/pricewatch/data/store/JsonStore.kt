@@ -57,16 +57,28 @@ class JsonStore<T>(
 
   /**
    * Like [update], but writes the file before returning and throws [IOException] if it cannot be
-   * written: for changes whose failure must be reported, such as a restore.
+   * written: for changes whose failure must be reported, such as a restore. With [rollback], a
+   * failed change is undone before any other write can run, so none can put it on disk later.
    */
-  suspend fun save(transform: (T) -> T) {
-    _value.update(transform)
-    synchronized(this) {
-      pendingWrite?.cancel()
-      pendingWrite = null
+  suspend fun save(rollback: ((T) -> T)? = null, transform: (T) -> T) =
+    withContext(ioDispatcher) {
+      // Under the write lock from before the change is published until it is written or undone:
+      // a background write queued meanwhile runs after, with the outcome.
+      writeMutex.withLock {
+        synchronized(this@JsonStore) {
+          pendingWrite?.cancel()
+          pendingWrite = null
+        }
+        _value.update(transform)
+        try {
+          writeOrThrow(_value.value)
+        } catch (e: IOException) {
+          // Only this change is undone; others made meanwhile stay, and are written after.
+          rollback?.let { _value.update(it) }
+          throw e
+        }
+      }
     }
-    withContext(ioDispatcher) { writeMutex.withLock { writeOrThrow(_value.value) } }
-  }
 
   private fun read(): T? =
     try {
