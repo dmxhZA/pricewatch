@@ -65,10 +65,14 @@ class UnlockRequest internal constructor(
     if (!broker.begin(purpose, again)) return
     // Nowhere to show the prompt: a refusal, never a way around the lock.
     val activity = activity ?: return broker.deliver(purpose, UnlockResult.CANCELLED)
+    // Portfolio locks counted when the prompt opened: an answer only opens the lock it was asked for.
+    val lockAtAsk = guard.locks.value
     unlocker.unlock(activity, title, subtitle) { result ->
       // Whoever asked, the person is now known: Portfolio opens too. Done here, once, so no screen
-      // can forget it; this may run while the phone's PIN screen still hides the app.
-      if (result == UnlockResult.UNLOCKED) guard.unlock()
+      // can forget it. This may run while the phone's PIN screen still hides the app; that is no
+      // new lock, as Portfolio is locked already while the prompt shows. An answer that comes
+      // after Portfolio locked again does not open it: the new lock asks for its own.
+      if (result == UnlockResult.UNLOCKED && guard.locks.value == lockAtAsk) guard.unlock()
       broker.deliver(purpose, result)
     }
   }

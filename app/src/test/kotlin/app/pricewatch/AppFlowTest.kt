@@ -559,20 +559,17 @@ class AppFlowTest {
     // A quick tap on Unlock while the automatic prompt is still opening: two prompts.
     compose.onNodeWithText("Unlock").performClick()
     assertEquals(2, app.unlocker.asked)
-    // Both are answered with the phone's lock.
-    compose.runOnUiThread {
-      app.unlocker.held[0](UnlockResult.UNLOCKED)
-      app.unlocker.held[1](UnlockResult.UNLOCKED)
-    }
+    compose.runOnUiThread { app.unlocker.held[0](UnlockResult.UNLOCKED) }
     compose.waitForIdle()
     assertTrue(!exists("Portfolio is locked"))
 
-    // Locked again: no answer from before can open it; it asks anew.
+    // Locked again; only then does the second prompt's answer come. It was for the earlier lock.
     compose.runOnUiThread { app.container.portfolioGuard.onAppHidden() }
     waitForText("Portfolio is locked")
+    compose.runOnUiThread { app.unlocker.held[1](UnlockResult.UNLOCKED) }
     compose.waitForIdle()
     assertTrue(exists("Portfolio is locked"))
-    assertEquals("the new lock's own prompt", 3, app.unlocker.asked)
+    assertEquals("the new lock asks for its own", 3, app.unlocker.asked)
   }
 
   @Test

@@ -59,14 +59,19 @@ class JsonStore<T>(
    * Like [update], but writes the file before returning and throws [IOException] if it cannot be
    * written: for changes whose failure must be reported, such as a restore.
    */
-  suspend fun save(transform: (T) -> T) {
-    _value.update(transform)
-    synchronized(this) {
-      pendingWrite?.cancel()
-      pendingWrite = null
+  suspend fun save(transform: (T) -> T) =
+    withContext(ioDispatcher) {
+      // Under the write lock from before the change is published: a background write cannot put
+      // the new value on disk on its own, outside this checked write (and its caller's rollback).
+      writeMutex.withLock {
+        synchronized(this@JsonStore) {
+          pendingWrite?.cancel()
+          pendingWrite = null
+        }
+        _value.update(transform)
+        writeOrThrow(_value.value)
+      }
     }
-    withContext(ioDispatcher) { writeMutex.withLock { writeOrThrow(_value.value) } }
-  }
 
   private fun read(): T? =
     try {
