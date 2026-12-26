@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -179,17 +181,21 @@ class SettingsStore(
    * Saved before returning. If the file cannot be written, the setting goes back to what it was
    * and [java.io.IOException] is thrown: the screen must not show a lock that a restart would lose.
    */
-  suspend fun setPortfolioLock(lock: PortfolioLock) {
-    val previous = _settings.value.portfolioLock
-    _settings.update { it.copy(portfolioLock = lock) }
-    try {
-      preferences.save { it.copy(portfolioLock = lock.name) }
-    } catch (e: java.io.IOException) {
-      _settings.update { it.copy(portfolioLock = previous) }
-      preferences.update { it.copy(portfolioLock = previous.name) }
-      throw e
+  suspend fun setPortfolioLock(lock: PortfolioLock) =
+    // One change at a time, read to rollback: a failed older change must not undo a newer one.
+    portfolioLockChanges.withLock {
+      val previous = _settings.value.portfolioLock
+      _settings.update { it.copy(portfolioLock = lock) }
+      try {
+        preferences.save { it.copy(portfolioLock = lock.name) }
+      } catch (e: java.io.IOException) {
+        _settings.update { it.copy(portfolioLock = previous) }
+        preferences.update { it.copy(portfolioLock = previous.name) }
+        throw e
+      }
     }
-  }
+
+  private val portfolioLockChanges = Mutex()
 
   /** Remembers the choices of a backup, to offer them again. */
   fun setBackupChoice(scope: BackupScope, protected: Boolean) {
