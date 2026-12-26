@@ -61,9 +61,9 @@ class FakeUnlocker : app.pricewatch.ui.lock.Unlocker {
   val answers = ArrayDeque<app.pricewatch.ui.lock.UnlockResult>()
   var asked = 0
 
-  /** When set, prompts stay open: their answer waits in [held] until the test gives it. */
+  /** When set, prompts stay open: their answers wait in [held], oldest first, until the test gives them. */
   var hold = false
-  var held: ((app.pricewatch.ui.lock.UnlockResult) -> Unit)? = null
+  val held = mutableListOf<(app.pricewatch.ui.lock.UnlockResult) -> Unit>()
 
   override fun isAvailable(context: android.content.Context) = available
 
@@ -75,7 +75,7 @@ class FakeUnlocker : app.pricewatch.ui.lock.Unlocker {
   ) {
     asked++
     if (hold) {
-      held = onResult
+      held += onResult
       return
     }
     onResult(if (!available) app.pricewatch.ui.lock.UnlockResult.UNAVAILABLE else answers.removeFirstOrNull() ?: app.pricewatch.ui.lock.UnlockResult.UNLOCKED)

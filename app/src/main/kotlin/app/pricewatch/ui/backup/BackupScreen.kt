@@ -103,26 +103,20 @@ fun BackupRoute(onBack: () -> Unit) {
   val restoreRequest = rememberRequestName("restore-all")
   UnlockOutcome(saveRequest) { result ->
     when (result) {
-      UnlockResult.UNLOCKED -> {
-        guard.unlock()
-        saveLauncher.launch(viewModel.suggestedFileName())
-      }
+      UnlockResult.UNLOCKED -> saveLauncher.launch(viewModel.suggestedFileName())
       // No screen lock on the phone: nothing to ask for, as turning the lock off would allow.
       UnlockResult.UNAVAILABLE -> saveLauncher.launch(viewModel.suggestedFileName())
       UnlockResult.CANCELLED -> viewModel.save(null) // drops the waiting choices and password
     }
   }
-  UnlockOutcome(restoreRequest) { result ->
-    if (result == UnlockResult.UNLOCKED) guard.unlock()
-    if (result != UnlockResult.CANCELLED) viewModel.restore()
-  }
+  UnlockOutcome(restoreRequest) { result -> if (result != UnlockResult.CANCELLED) viewModel.restore() }
   BackupScreen(
     state = state,
     onScopeChange = viewModel::setScope,
     onProtectChange = viewModel::setProtect,
     onSave = { password ->
       viewModel.prepareSave(password)
-      if (state.scope == BackupScope.ALL && guard.isLocked() && unlock.available) unlock.ask(saveRequest)
+      if (state.scope == BackupScope.ALL && guard.isLocked() && unlock.available) unlock.ask(saveRequest, again = true)
       else saveLauncher.launch(viewModel.suggestedFileName())
     },
     // Some file managers label zips as plain binary files.
@@ -130,7 +124,7 @@ fun BackupRoute(onBack: () -> Unit) {
     onUnlock = viewModel::unlock,
     onRestore = {
       val plan = (state.restore as? RestoreStep.Ready)?.plan
-      if (plan?.scope == BackupScope.ALL && guard.isLocked() && unlock.available) unlock.ask(restoreRequest) else viewModel.restore()
+      if (plan?.scope == BackupScope.ALL && guard.isLocked() && unlock.available) unlock.ask(restoreRequest, again = true) else viewModel.restore()
     },
     onCancelRestore = viewModel::cancelRestore,
     onMessageShown = viewModel::messageShown,

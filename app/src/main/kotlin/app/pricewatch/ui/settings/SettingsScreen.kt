@@ -77,18 +77,22 @@ fun SettingsRoute(onBack: () -> Unit, onAbout: () -> Unit, onBackup: () -> Unit 
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val unlock = rememberUnlockRequest()
-  var lockNote by rememberSaveable { mutableStateOf<String?>(null) }
+  // In the view model, so a note from a save that ends after the phone turned still shows.
+  val lockNote by viewModel.portfolioLockNote.collectAsStateWithLifecycle()
   // The choice waiting for the phone's lock; kept if the phone turns while the prompt is open.
   val lockRequest = rememberRequestName("settings-lock")
   var pendingLock by rememberSaveable { mutableStateOf<String?>(null) }
-  fun applyLock(lock: PortfolioLock) =
-    viewModel.setPortfolioLock(lock, onFailed = { lockNote = "Couldn't save the setting, so it stays as it was. Try again." })
   UnlockOutcome(lockRequest) { result ->
     val lock = pendingLock?.let { name -> PortfolioLock.entries.firstOrNull { it.name == name } }
     pendingLock = null
-    if (result == UnlockResult.UNLOCKED && lock != null) {
-      container.portfolioGuard.unlock()
-      applyLock(lock)
+    if (lock != null) {
+      when (result) {
+        UnlockResult.UNLOCKED -> viewModel.setPortfolioLock(lock)
+        // The screen lock went away meanwhile: the same rules as choosing without one.
+        UnlockResult.UNAVAILABLE ->
+          if (lock.enabled) viewModel.showPortfolioLockNote(NO_SCREEN_LOCK) else viewModel.setPortfolioLock(lock)
+        UnlockResult.CANCELLED -> {}
+      }
     }
   }
   SettingsScreen(
@@ -103,18 +107,17 @@ fun SettingsRoute(onBack: () -> Unit, onAbout: () -> Unit, onBackup: () -> Unit 
     portfolioLockNote = lockNote,
     onPortfolioLockChange = { lock ->
       val current = state.settings.portfolioLock
-      lockNote = null
+      viewModel.showPortfolioLockNote(null)
       when {
         lock == current -> {}
         // Without a screen lock there is nothing to ask for, so nothing to switch on.
-        lock.enabled && !unlock.available ->
-          lockNote = "Set a screen lock on your phone first: a PIN, pattern, password or fingerprint."
+        lock.enabled && !unlock.available -> viewModel.showPortfolioLockNote(NO_SCREEN_LOCK)
         // Nothing to ask for: anyone holding the phone could set a lock and get in anyway.
-        !unlock.available -> applyLock(lock)
+        !unlock.available -> viewModel.setPortfolioLock(lock)
         // Any change is confirmed with the phone's lock, so someone else can't loosen it.
         else -> {
           pendingLock = lock.name
-          unlock.ask(lockRequest, "Change the Portfolio lock", "Confirm it's you")
+          unlock.ask(lockRequest, "Change the Portfolio lock", "Confirm it's you", again = true)
         }
       }
     },
@@ -219,6 +222,8 @@ fun SettingsScreen(
     }
   }
 }
+
+private const val NO_SCREEN_LOCK = "Set a screen lock on your phone first: a PIN, pattern, password or fingerprint."
 
 @Composable
 private fun PortfolioLockSettings(selected: PortfolioLock, note: String?, onChange: (PortfolioLock) -> Unit) {

@@ -1,5 +1,6 @@
 package app.pricewatch.ui.lock
 
+import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.ContextWrapper
@@ -70,10 +71,12 @@ class BiometricUnlocker : Unlocker {
  */
 internal fun hasScreenLock(isDeviceSecure: Boolean?): Boolean = isDeviceSecure != false
 
-/** The activity behind a Compose context, which the prompt needs. */
-tailrec fun Context.fragmentActivity(): FragmentActivity? =
-  when (this) {
-    is FragmentActivity -> this
-    is ContextWrapper -> baseContext.fragmentActivity()
-    else -> null
+/** The activity of type [A] behind a Compose context, if there is one. */
+inline fun <reified A : Activity> Context.findActivity(): A? {
+  var context: Context? = this
+  while (context != null) {
+    if (context is A) return context
+    context = (context as? ContextWrapper)?.baseContext
   }
+  return null
+}

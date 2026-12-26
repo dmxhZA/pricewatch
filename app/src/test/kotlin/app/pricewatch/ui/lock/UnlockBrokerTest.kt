@@ -18,6 +18,15 @@ class UnlockBrokerTest {
   }
 
   @Test
+  fun `an answered request is not asked again on its own, only from the button`() {
+    broker.begin("portfolio#1")
+    broker.deliver("portfolio#1", UnlockResult.CANCELLED)
+    assertFalse("after Cancel, turning the phone opens nothing", broker.begin("portfolio#1"))
+    assertTrue(broker.begin("portfolio#1", again = true))
+    assertTrue("the next lock is a new request", broker.begin("portfolio#2"))
+  }
+
+  @Test
   fun `an outcome waits for its screen and is taken once`() {
     broker.begin("save#1")
     broker.deliver("save#1", UnlockResult.UNLOCKED)

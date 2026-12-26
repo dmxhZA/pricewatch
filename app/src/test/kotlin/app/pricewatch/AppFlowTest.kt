@@ -517,7 +517,7 @@ class AppFlowTest {
     compose.waitForIdle()
     assertEquals("no second prompt after turning", 1, app.unlocker.asked)
 
-    compose.runOnUiThread { app.unlocker.held!!(UnlockResult.UNLOCKED) }
+    compose.runOnUiThread { app.unlocker.held.single()(UnlockResult.UNLOCKED) }
     compose.waitForIdle()
     assertEquals(Intent.ACTION_CREATE_DOCUMENT, Shadows.shadowOf(app).nextStartedActivity?.action)
   }
@@ -535,6 +535,56 @@ class AppFlowTest {
     compose.activityRule.scenario.recreate()
     waitForText("170,403.83")
     assertEquals(asked, app.unlocker.asked)
+  }
+
+  @Test
+  fun `after Cancel, turning the phone does not open the prompt again`() {
+    runBlocking { app.container.settingsStore.setPortfolioLock(PortfolioLock.ON_LEAVE) }
+    app.unlocker.answers += UnlockResult.CANCELLED
+    openTab("Portfolio")
+    waitForText("Portfolio is locked")
+    assertEquals(1, app.unlocker.asked)
+
+    compose.activityRule.scenario.recreate()
+    waitForText("Portfolio is locked")
+    assertEquals(1, app.unlocker.asked)
+  }
+
+  @Test
+  fun `a second prompt's answer cannot open Portfolio after it locks again`() {
+    runBlocking { app.container.settingsStore.setPortfolioLock(PortfolioLock.ON_LEAVE) }
+    app.unlocker.hold = true
+    openTab("Portfolio")
+    waitForText("Portfolio is locked")
+    // A quick tap on Unlock while the automatic prompt is still opening: two prompts.
+    compose.onNodeWithText("Unlock").performClick()
+    assertEquals(2, app.unlocker.asked)
+    // Both are answered with the phone's lock.
+    compose.runOnUiThread {
+      app.unlocker.held[0](UnlockResult.UNLOCKED)
+      app.unlocker.held[1](UnlockResult.UNLOCKED)
+    }
+    compose.waitForIdle()
+    assertTrue(!exists("Portfolio is locked"))
+
+    // Locked again: no answer from before can open it; it asks anew.
+    compose.runOnUiThread { app.container.portfolioGuard.onAppHidden() }
+    waitForText("Portfolio is locked")
+    compose.waitForIdle()
+    assertTrue(exists("Portfolio is locked"))
+    assertEquals("the new lock's own prompt", 3, app.unlocker.asked)
+  }
+
+  @Test
+  fun `a screen lock removed while a lock change is asked is explained`() {
+    runBlocking { app.container.settingsStore.setPortfolioLock(PortfolioLock.OFF) }
+    compose.onNodeWithContentDescription("Settings").performClick()
+    // Removed after the screen checked; the prompt then finds none.
+    app.unlocker.available = false
+    compose.onNodeWithText("When you leave the app").performScrollTo().performClick()
+
+    waitForText("Set a screen lock on your phone first: a PIN, pattern, password or fingerprint.")
+    assertEquals(PortfolioLock.OFF, app.container.settingsStore.settings.value.portfolioLock)
   }
 
   @Test

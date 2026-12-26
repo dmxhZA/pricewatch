@@ -19,13 +19,24 @@ class UnlockBroker {
 
   private val asking = HashSet<String>()
 
-  /** Marks [purpose] as being asked; false if it already is. */
+  /** Requests already answered: an automatic ask does not open them again (after Cancel). */
+  private val answered = HashSet<String>()
+
+  /**
+   * Marks [purpose] as being asked. False, so no prompt opens, if it is being asked already (the
+   * phone turned) or was answered (closed with Cancel), unless the user asked [again] themselves.
+   */
   @Synchronized
-  fun begin(purpose: String, again: Boolean = false): Boolean = asking.add(purpose) || again
+  fun begin(purpose: String, again: Boolean = false): Boolean {
+    if (!again && (purpose in asking || purpose in answered)) return false
+    asking.add(purpose)
+    return true
+  }
 
   @Synchronized
   fun deliver(purpose: String, result: UnlockResult) {
     asking.remove(purpose)
+    answered.add(purpose)
     _outcomes.update { list -> list.filterNot { it.purpose == purpose } + Outcome(purpose, result) }
   }
 

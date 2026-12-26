@@ -18,6 +18,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.NonCancellable
 
 /** Outcome of asking Twelve Data whether the entered key works. */
 sealed interface KeyCheck {
@@ -62,14 +65,26 @@ class SettingsViewModel(private val store: SettingsStore, private val twelveData
    * Only after the phone's lock was entered; see SettingsRoute. Saved before it counts: a lock that
    * only looked on, and was off again after a restart, would be worse than an error.
    */
-  fun setPortfolioLock(lock: PortfolioLock, onFailed: () -> Unit) {
+  fun setPortfolioLock(lock: PortfolioLock) {
     viewModelScope.launch {
-      try {
-        store.setPortfolioLock(lock)
-      } catch (_: IOException) {
-        onFailed()
+      // Leaving Settings mid-save must not leave a lock that shows but was never written.
+      withContext(NonCancellable) {
+        try {
+          store.setPortfolioLock(lock)
+        } catch (_: IOException) {
+          _portfolioLockNote.value = "Couldn't save the setting, so it stays as it was. Try again."
+        }
       }
     }
+  }
+
+  private val _portfolioLockNote = MutableStateFlow<String?>(null)
+
+  /** A note under the lock setting: why a choice was not taken. */
+  val portfolioLockNote: StateFlow<String?> = _portfolioLockNote.asStateFlow()
+
+  fun showPortfolioLockNote(note: String?) {
+    _portfolioLockNote.value = note
   }
 
   fun checkKey() {
