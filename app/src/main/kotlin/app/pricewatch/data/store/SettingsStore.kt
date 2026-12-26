@@ -187,10 +187,10 @@ class SettingsStore(
       val previous = _settings.value.portfolioLock
       _settings.update { it.copy(portfolioLock = lock) }
       try {
-        preferences.save { it.copy(portfolioLock = lock.name) }
+        // The file's copy is undone inside the save, before a background write can run.
+        preferences.save(rollback = { it.copy(portfolioLock = previous.name) }) { it.copy(portfolioLock = lock.name) }
       } catch (e: java.io.IOException) {
         _settings.update { it.copy(portfolioLock = previous) }
-        preferences.update { it.copy(portfolioLock = previous.name) }
         throw e
       }
     }
