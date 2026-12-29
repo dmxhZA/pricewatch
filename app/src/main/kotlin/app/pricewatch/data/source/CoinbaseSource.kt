@@ -1,10 +1,11 @@
 package app.pricewatch.data.source
 
+import app.pricewatch.data.history.Bars
+import app.pricewatch.data.history.Resolution
 import app.pricewatch.data.model.Asset
 import app.pricewatch.data.model.AssetType
 import app.pricewatch.data.model.Candle
 import app.pricewatch.data.model.ChangeBasis
-import app.pricewatch.data.model.ChartRange
 import app.pricewatch.data.model.DataException
 import app.pricewatch.data.model.ErrorKind
 import app.pricewatch.data.model.Provider
@@ -80,16 +81,10 @@ class CoinbaseSource(
     }
   }
 
-  override suspend fun history(asset: Asset, range: ChartRange): List<Candle> {
-    val spec = seriesSpec(range)
+  override suspend fun bars(asset: Asset, resolution: Resolution, fromMillis: Long): Bars {
     val end = clock()
-    return candles(asset, spec.granularitySeconds, start = end - spec.spanMillis, end = end)
-  }
-
-  override suspend fun dailyCloses(asset: Asset, from: LocalDate): List<Candle> {
-    val start = from.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-    val end = clock()
-    return if (start >= end) emptyList() else candles(asset, DAY_SECONDS, start, end)
+    if (fromMillis >= end) return Bars(emptyList())
+    return Bars(candles(asset, (resolution.barMillis / 1000).toInt(), fromMillis, end))
   }
 
   /** Candles of [granularitySeconds] between [start] and [end], oldest first. */
@@ -234,18 +229,6 @@ class CoinbaseSource(
   private fun quoteRank(asset: Asset): Int =
     QUOTE_ORDER.indexOf(asset.currency).let { if (it < 0) QUOTE_ORDER.size else it }
 
-  private class SeriesSpec(val granularitySeconds: Int, val spanMillis: Long)
-
-  private fun seriesSpec(range: ChartRange): SeriesSpec =
-    when (range) {
-      ChartRange.DAY -> SeriesSpec(300, DAY_MILLIS)
-      ChartRange.WEEK -> SeriesSpec(3_600, 7 * DAY_MILLIS)
-      ChartRange.MONTH -> SeriesSpec(21_600, 30 * DAY_MILLIS)
-      ChartRange.QUARTER -> SeriesSpec(86_400, 91 * DAY_MILLIS)
-      ChartRange.YEAR -> SeriesSpec(86_400, 365 * DAY_MILLIS)
-      ChartRange.FIVE_YEARS -> SeriesSpec(86_400, 5 * 365 * DAY_MILLIS)
-    }
-
   @Serializable
   private class ProductDto(
     val id: String = "",
@@ -272,9 +255,7 @@ class CoinbaseSource(
 
     private const val MAX_PARALLEL_REQUESTS = 4
     private const val MAX_CANDLES_PER_REQUEST = 290
-    private const val DAY_SECONDS = 86_400
     private const val MAX_RESULTS = 40
-    private const val DAY_MILLIS = 24 * 60 * 60 * 1000L
     private const val CATALOG_TTL_MILLIS = 12 * 60 * 60 * 1000L
 
     private val QUOTE_ORDER = listOf("USD", "EUR", "GBP", "USDT", "USDC", "BTC", "ETH")

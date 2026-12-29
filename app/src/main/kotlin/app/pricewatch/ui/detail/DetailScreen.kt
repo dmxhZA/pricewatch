@@ -314,6 +314,14 @@ private fun ChartSection(
       }
     }
   }
+  chart.offlineUpToMillis?.takeIf { chart.error == null && !chart.loading }?.let { upTo ->
+    Text(
+      "Offline · chart up to ${Formatters.moment(upTo)}",
+      style = MaterialTheme.typography.labelMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+    )
+  }
 }
 
 private fun spanDescription(range: ChartRange, asset: Asset): String =

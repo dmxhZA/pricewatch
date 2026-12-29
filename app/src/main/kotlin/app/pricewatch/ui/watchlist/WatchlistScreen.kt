@@ -222,6 +222,10 @@ fun WatchlistScreen(
             state.waitingUntilMillis?.let { until ->
               item(key = "notice-wait") { RateLimitNotice(until) }
             }
+            state.offlineSinceMillis?.let { since ->
+              // Only while offline: the prices below are the last ones downloaded.
+              item(key = "notice-offline") { Notice("Offline · prices from ${Formatters.moment(since)}") }
+            }
             state.sections.forEachIndexed { sectionIndex, section ->
               item(key = "section-${section.group.name}", contentType = "section") {
                 SectionHeader(

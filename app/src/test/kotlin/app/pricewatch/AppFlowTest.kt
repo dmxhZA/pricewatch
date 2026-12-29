@@ -48,13 +48,33 @@ import org.robolectric.shadows.ShadowLooper
 class TestApplication : PriceWatchApplication() {
   val http = FakeHttp(::recordedBackend)
 
+  /** The app's clock; starts at the recordings' time, and tests move it forward. */
+  @Volatile var now = RECORDED_AT
+
   override val container: AppContainer by lazy {
     AppContainer(
       context = this,
       storageDir = Files.createTempDirectory("pricewatch-test").toFile(),
       http = http,
       cipher = FakeCipher(),
+      // The recorded answers are from mid-November 2026; stored history is read relative to now.
+      clock = { now },
     )
+  }
+}
+
+/** Just after the newest recorded Coinbase candle. */
+private val RECORDED_AT = java.time.Instant.parse("2026-11-14T06:00:00Z").toEpochMilli()
+
+/** Candles like Coinbase's for the asked window and granularity (newest first), for the finer tiers. */
+private fun syntheticCandles(request: Request): String {
+  val step = request.query.getValue("granularity").toLong()
+  val start = java.time.Instant.parse(request.query.getValue("start")).epochSecond
+  val end = java.time.Instant.parse(request.query.getValue("end")).epochSecond
+  val times = generateSequence(end / step * step) { it - step }.takeWhile { it >= start }.toList()
+  return times.joinToString(",", "[", "]") { t ->
+    val price = 2400 + 30 * kotlin.math.sin(t / 7200.0)
+    "[$t,${price - 2},${price + 2},$price,$price,10]"
   }
 }
 
@@ -65,7 +85,8 @@ private fun recordedBackend(request: Request): HttpResponse =
         request.path == "products" -> ok(fixture("cb_products.json"))
         request.path == "currencies" -> ok(fixture("cb_currencies.json"))
         request.path.endsWith("/stats") -> ok(fixture("cb_stats.json"))
-        request.path.endsWith("/candles") -> ok(fixture("cb_candles.json"))
+        request.path.endsWith("/candles") ->
+          if (request.query["granularity"] == "86400") ok(fixture("cb_candles.json")) else ok(syntheticCandles(request))
         else -> HttpResponse(404, fixture("cb_bad.json"))
       }
     request.url.startsWith(ExchangeRates.URL) ->
@@ -100,14 +121,21 @@ class AppFlowTest {
   private val app: TestApplication
     get() = compose.activity.application as TestApplication
 
-  /** View models wait in real time (typing pause, rate limit); let that time pass. */
+  /**
+   * View models wait in their own time (typing pause, rate limit), which idling the main looper
+   * moves on; the database and the writer work on real threads, which need real time. The limit is
+   * in real time, so a slow machine (CI) gets as long as a fast one.
+   */
   private fun waitFor(description: String, condition: () -> Boolean) {
-    repeat(100) {
+    // Up to 30 s: a first download of the 5-minute tier takes several requests.
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+    while (true) {
       compose.waitForIdle()
       if (condition()) return
+      if (System.nanoTime() > deadline) fail("Timed out waiting for $description")
       ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+      Thread.sleep(10)
     }
-    fail("Timed out waiting for $description")
   }
 
   private fun waitForText(text: String) =
@@ -205,12 +233,21 @@ class AppFlowTest {
     waitForDescription("Price chart, 1Y")
     compose.onNodeWithText("1Y").assertIsSelected()
     val candleRequests = app.http.requests.filter { it.path.endsWith("/candles") }
-    assertEquals(listOf("300", "86400", "86400"), candleRequests.map { it.query["granularity"] })
+    // 1D fills the 5-minute tier, 1Y the daily one, each in pages of about 300 bars.
+    assertEquals(setOf("300", "86400"), candleRequests.map { it.query["granularity"] }.toSet())
 
     // Scrubbing shows the price and date of the touched point instead of the range's change.
     assertTrue(exists("▼ 22,659.66 (24.95%) past year"))
     compose.onNode(hasContentDescription("Price chart, 1Y", substring = true)).performScrollTo().performTouchInput { swipeRight() }
     waitFor("the range change to return") { exists("▼ 22,659.66 (24.95%) past year") }
+
+    compose.onNodeWithText("1D").performScrollTo().performClick()
+    waitForDescription("Price chart, 1D")
+    assertEquals(
+      "a chart opened again soon after asks for nothing",
+      candleRequests.size,
+      app.http.requests.count { it.path.endsWith("/candles") },
+    )
 
     pressBack()
     onWatchlist()
@@ -452,6 +489,29 @@ class AppFlowTest {
     openTab("Portfolio")
     waitForText("Enter how much you own of each asset below to see your balance.")
     assertTrue("the old 2.5 is gone", !exists("2.5"))
+  }
+
+  @Test
+  fun `offline, charts and prices come from what is stored`() {
+    addEtherFromSearch()
+    waitForText("68,161.53")
+    compose.onNodeWithText("ETH-USD").performClick()
+    waitForDescription("Price chart, 1D")
+    pressBack()
+
+    app.http.offline = true
+    compose.onNodeWithText("ETH-USD").performClick()
+    compose.onNodeWithText("1Y").performScrollTo().performClick() // not stored yet: an error
+    waitForText("No connection. The chart could not be loaded.")
+    compose.onNodeWithText("1D").performScrollTo().performClick() // stored: shown
+    waitForDescription("Price chart, 1D")
+
+    // A minute later, still offline, the watchlist refreshes as it comes back: the stored prices
+    // stay, with a note.
+    app.now += 60_000
+    pressBack()
+    waitFor("the offline note") { exists("Offline · prices from", substring = true) }
+    compose.onNodeWithText("68,161.53").assertIsDisplayed()
   }
 
   @Test

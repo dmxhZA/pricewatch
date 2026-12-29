@@ -10,6 +10,8 @@ import app.pricewatch.data.balance.BalanceUpdater
 import app.pricewatch.data.balance.BalanceWorker
 import app.pricewatch.data.balance.ExchangeRates
 import app.pricewatch.data.db.DbWriter
+import app.pricewatch.data.history.PriceHistory
+import app.pricewatch.data.history.Resolution
 import app.pricewatch.data.model.DataException
 import app.pricewatch.data.db.PriceDatabase
 import app.pricewatch.data.news.GoogleNews
@@ -34,6 +36,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -85,13 +90,17 @@ class AppContainer(
 
   val coinbase = CoinbaseSource(http, clock)
 
+  /** Every watchlist asset's price history in tiers, shared by charts and the portfolio. */
+  val priceHistory = PriceHistory(database.prices(), listOf(twelveData, coinbase), writer, ioDispatcher, clock) { id ->
+      watchlistStore.assets.value.any { it.id == id }
+    }
+
   val repository =
     MarketRepository(
       sources = listOf(twelveData, coinbase),
       quoteStore = QuoteStore(database.quotes(), writer),
-      charts = database.charts(),
+      history = priceHistory,
       writer = writer,
-      ioDispatcher = ioDispatcher,
       clock = clock,
     )
 
@@ -104,21 +113,44 @@ class AppContainer(
 
   val balance = BalanceRepository(database.holdings(), database.balance(), writer, clock)
 
-  val exchangeRates = ExchangeRates(http)
+  val exchangeRates = ExchangeRates(http, database.exchangeRates())
 
-  val assetRemoval = AssetRemoval(watchlistStore, balance)
+  val assetRemoval = AssetRemoval(watchlistStore, balance, priceHistory)
 
   val balanceUpdater =
     BalanceUpdater(
       balance = balance,
       balanceDao = database.balance(),
-      sources = listOf(twelveData, coinbase),
+      history = priceHistory,
       rates = exchangeRates,
       settings = { settingsStore.settings.value },
       onUpdated = settingsStore::setBalanceUpdatedAt,
       ioDispatcher = ioDispatcher,
       clock = clock,
     )
+
+  /**
+   * Brings the daily history of every watchlist asset up to date, at most the chosen number at a
+   * time; for the background job. Failures are left for the next run.
+   */
+  suspend fun syncDailyHistory() {
+    val permits = Semaphore(settingsStore.settings.value.balanceParallelism)
+    coroutineScope {
+      watchlistStore.assets.value.forEach { asset ->
+        launch {
+          permits.withPermit {
+            // Removed while waiting: its history is gone and must not be downloaded again.
+            if (watchlistStore.assets.value.none { it.id == asset.id }) return@withPermit
+            try {
+              priceHistory.sync(asset, Resolution.D1)
+            } catch (e: DataException) {
+              Log.w("AppContainer", "Could not update the history of ${asset.symbol}", e)
+            }
+          }
+        }
+      }
+    }
+  }
 
   init {
     repository.retainOnly(watchlistStore.assets.value.map { it.id }.toSet())

@@ -1,9 +1,11 @@
 package app.pricewatch.data
 
+import app.pricewatch.data.history.Bars
+import app.pricewatch.data.history.PriceHistory
+import app.pricewatch.data.history.Resolution
 import app.pricewatch.data.model.Asset
 import app.pricewatch.data.model.Candle
 import app.pricewatch.data.model.ChangeBasis
-import app.pricewatch.data.model.ChartRange
 import app.pricewatch.data.model.DataException
 import app.pricewatch.data.model.ErrorKind
 import app.pricewatch.data.model.Provider
@@ -65,11 +67,9 @@ class MarketRepositoryTest {
       }
     }
 
-    override suspend fun dailyCloses(asset: Asset, from: java.time.LocalDate): List<Candle> = emptyList()
-
-    override suspend fun history(asset: Asset, range: ChartRange): List<Candle> {
+    override suspend fun bars(asset: Asset, resolution: Resolution, fromMillis: Long): Bars {
       historyRequests++
-      return listOf(Candle(now(), price, price, price, price))
+      return Bars(listOf(Candle(now() / resolution.barMillis * resolution.barMillis, price, price, price, price)))
     }
   }
 
@@ -82,9 +82,8 @@ class MarketRepositoryTest {
     val db = openDatabase(dir)
     val io = StandardTestDispatcher(testScheduler)
     val writer = DbWriter(backgroundScope, io)
-    val repository = MarketRepository(listOf(stocks, crypto), QuoteStore(db.quotes(), writer), db.charts(), writer, io) {
-      currentTime
-    }
+    val history = PriceHistory(db.prices(), listOf(stocks, crypto), writer, io, clock = { currentTime })
+    val repository = MarketRepository(listOf(stocks, crypto), QuoteStore(db.quotes(), writer), history, writer) { currentTime }
     return Fixture(repository, stocks, crypto)
   }
 
@@ -239,52 +238,4 @@ class MarketRepositoryTest {
     assertEquals(setOf(Assets.bitcoin.id), fixture().repository.quotes.value.keys)
   }
 
-  @Test
-  fun `charts are kept on disk for the next start, while they are recent`() = runTest {
-    val first = fixture()
-    first.stocks.price = 42.0
-    val downloaded = first.repository.history(Assets.apple, ChartRange.YEAR)
-
-    val restarted = fixture()
-    assertEquals(downloaded, restarted.repository.history(Assets.apple, ChartRange.YEAR))
-    assertEquals("served from the database", 0, restarted.stocks.historyRequests)
-
-    advanceTimeBy(61 * 60_000L)
-    restarted.repository.history(Assets.apple, ChartRange.YEAR)
-    assertEquals("a stale chart is downloaded again", 1, restarted.stocks.historyRequests)
-  }
-
-  @Test
-  fun `charts of assets no longer listed are dropped`() = runTest {
-    val f = fixture()
-    f.repository.history(Assets.apple, ChartRange.YEAR)
-    f.repository.history(Assets.bitcoin, ChartRange.YEAR)
-
-    f.repository.retainOnly(setOf(Assets.bitcoin.id))
-    runCurrent()
-
-    val restarted = fixture()
-    restarted.repository.history(Assets.apple, ChartRange.YEAR)
-    restarted.repository.history(Assets.bitcoin, ChartRange.YEAR)
-    assertEquals(1, restarted.stocks.historyRequests)
-    assertEquals(0, restarted.crypto.historyRequests)
-  }
-
-  @Test
-  fun `chart data is reused while it is recent`() = runTest {
-    val f = fixture()
-
-    f.repository.history(Assets.apple, ChartRange.DAY)
-    f.repository.history(Assets.apple, ChartRange.DAY)
-    assertEquals(1, f.stocks.historyRequests)
-
-    f.repository.history(Assets.apple, ChartRange.YEAR)
-    assertEquals(2, f.stocks.historyRequests)
-
-    // Intraday data goes stale within a minute; a year of daily bars does not.
-    advanceTimeBy(61_000)
-    f.repository.history(Assets.apple, ChartRange.DAY)
-    f.repository.history(Assets.apple, ChartRange.YEAR)
-    assertEquals(3, f.stocks.historyRequests)
-  }
 }
