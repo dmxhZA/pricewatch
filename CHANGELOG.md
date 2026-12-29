@@ -3,24 +3,38 @@
 What changed in each PriceWatch release, newest first. Releases are installed from the APK built
 on this machine; see the release-local-apk skill.
 
-## Unreleased
+## 1.6 (versionCode 7)
 
-- **Works offline:** each watchlist asset's price history is stored on the phone (5-minute bars for
-  a week, hourly for 35 days, daily for good), so charts, prices and the portfolio show without a
-  connection, with a small "Offline" note.
-- **Fewer requests to the free data sources:** only new bars are downloaded, and charts opened again
-  soon after ask for nothing. The portfolio and the charts share the same daily bars.
-- Removing an asset from the watchlist deletes its stored price history (its portfolio history
-  stays).
-- **Back up and restore**, under Settings → Back up & restore. Save the watchlist alone (about 1 KB)
-  or everything (watchlist, settings, portfolio and its history) to a zip file anywhere you like,
-  optionally protected with a password. Restoring shows what the backup holds first; a watchlist
-  backup only adds what is missing. The API key is never included. Backups stay restorable by later
-  versions.
-- **Lock Portfolio** with your fingerprint, face or phone PIN, under Settings → Portfolio. Choose
-  when it locks again: when you leave the app, 1 or 5 minutes later, or every time you open it.
-  While it's on, Portfolio is hidden from screenshots and the recent-apps preview, and full backups
-  and restores ask for the lock too.
+### Works offline, with fewer requests
+- Each watchlist asset's price history is stored on the phone: 5-minute bars for a week, hourly
+  bars for 35 days and daily bars for as long as it's listed. Charts, prices and the portfolio show
+  without a connection, with a small "Offline" note.
+- Only new bars are downloaded, and a chart opened again soon after asks for nothing. The portfolio
+  and the charts share the same daily bars.
+- Removing an asset from the watchlist deletes its stored price history; its portfolio history
+  stays.
+
+### Back up and restore
+Under **Settings → Back up & restore**:
+- Save the watchlist alone (about 1 KB), or everything: watchlist, settings, and portfolio with its
+  history. It's a zip file you can keep anywhere, optionally protected with a password.
+- Restoring shows what the backup holds before anything changes. A watchlist backup only adds what
+  is missing; a full backup replaces the watchlist, settings and portfolio.
+- The Twelve Data API key is never included. Backups stay restorable by later versions.
+
+### Lock Portfolio
+Under **Settings → Portfolio → Lock Portfolio**:
+- Asks for your fingerprint, face or phone PIN before Portfolio shows anything.
+- Choose when it locks again: when you leave the app, 1 or 5 minutes after you leave, or every time
+  you open Portfolio. Off by default; changing it asks for the lock.
+- While it's on, Portfolio is hidden from screenshots and the recent-apps preview, and saving or
+  restoring a full backup asks for the lock too.
+
+### Upgrading
+Install over 1.5: your watchlist, portfolio, API key and settings stay. The database is upgraded
+automatically; only the old chart cache is dropped. On first use each asset's history is downloaded
+once, which costs about 3 Twelve Data credits per stock, ETF or currency pair (crypto is free) and
+may take a few minutes with many assets. Going back to 1.5 needs an uninstall.
 
 ## 1.5 (versionCode 6)
 
