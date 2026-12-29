@@ -18,6 +18,9 @@ okhttp = "5.3.2"
 robolectric = "4.16.1"
 room = "2.8.4"
 work = "2.11.2"
+biometric = "1.4.0"
+appcompat = "1.7.1"
+fragment = "1.9.2"
 ksp = "2.3.13"
 
 [libraries]
@@ -45,6 +48,9 @@ kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "work" }
+androidx-biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
+androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "appcompat" }
+androidx-fragment-ktx = { module = "androidx.fragment:fragment-ktx", version.ref = "fragment" }
 work-testing = { module = "androidx.work:work-testing", version.ref = "work" }
 room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }

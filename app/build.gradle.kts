@@ -135,6 +135,12 @@ dependencies {
   // Background updates of the balance
   implementation(libs.work.runtime.ktx)
 
+  // The portfolio lock: the phone's own fingerprint, face or PIN prompt. It needs a FragmentActivity.
+  implementation(libs.androidx.biometric)
+  implementation(libs.androidx.fragment.ktx)
+  // Its fingerprint dialog on Android 8 and 8.1 is an AppCompat one, so the window theme is too.
+  implementation(libs.androidx.appcompat)
+
   // Tests run on the JVM: plain unit tests, plus screen tests through Robolectric.
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)

@@ -44,6 +44,11 @@ class JsonStore<T>(
 
   fun update(transform: (T) -> T) {
     _value.update(transform)
+    scheduleWrite()
+  }
+
+  /** Writes the current value in the background, replacing a write not started yet. */
+  private fun scheduleWrite() {
     // Updates come from both the UI and background refreshes.
     synchronized(this) {
       pendingWrite?.cancel()
@@ -57,16 +62,35 @@ class JsonStore<T>(
 
   /**
    * Like [update], but writes the file before returning and throws [IOException] if it cannot be
-   * written: for changes whose failure must be reported, such as a restore.
+   * written: for changes whose failure must be reported, such as a restore. With [rollback], a
+   * failed change is undone before any other write can run, so none can put it on disk later.
    */
-  suspend fun save(transform: (T) -> T) {
-    _value.update(transform)
-    synchronized(this) {
-      pendingWrite?.cancel()
-      pendingWrite = null
+  suspend fun save(rollback: ((T) -> T)? = null, transform: (T) -> T) =
+    withContext(ioDispatcher) {
+      // Under the write lock from before the change is published until it is written or undone:
+      // a background write queued meanwhile runs after, with the outcome.
+      writeMutex.withLock {
+        // A background write waiting to run is taken over: on success this write includes its
+        // change. On failure it is queued again below, so that other change is not lost.
+        val tookOver =
+          synchronized(this@JsonStore) {
+            val waiting = pendingWrite?.isActive == true
+            pendingWrite?.cancel()
+            pendingWrite = null
+            waiting
+          }
+        _value.update(transform)
+        try {
+          writeOrThrow(_value.value)
+        } catch (e: IOException) {
+          // Only this change is undone; others made meanwhile stay, and are written after.
+          rollback?.let { _value.update(it) }
+          // Runs once this lock is released, with the undone value and the other change.
+          if (tookOver) synchronized(this@JsonStore) { if (pendingWrite == null) scheduleWrite() }
+          throw e
+        }
+      }
     }
-    withContext(ioDispatcher) { writeMutex.withLock { writeOrThrow(_value.value) } }
-  }
 
   private fun read(): T? =
     try {

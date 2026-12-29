@@ -17,6 +17,10 @@ on this machine; see the release-local-apk skill.
   optionally protected with a password. Restoring shows what the backup holds first; a watchlist
   backup only adds what is missing. The API key is never included. Backups stay restorable by later
   versions.
+- **Lock Portfolio** with your fingerprint, face or phone PIN, under Settings → Portfolio. Choose
+  when it locks again: when you leave the app, 1 or 5 minutes later, or every time you open it.
+  While it's on, Portfolio is hidden from screenshots and the recent-apps preview, and full backups
+  and restores ask for the lock too.
 
 ## 1.5 (versionCode 6)
 
