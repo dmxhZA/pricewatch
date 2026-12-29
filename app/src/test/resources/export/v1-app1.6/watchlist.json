@@ -1,0 +1,32 @@
+{
+  "assets": [
+    {
+      "provider": "COINBASE",
+      "symbol": "BTC-USD",
+      "name": "Bitcoin",
+      "type": "CRYPTO",
+      "exchange": "Coinbase",
+      "currency": "USD",
+      "group": "CRYPTO"
+    },
+    {
+      "provider": "TWELVE_DATA",
+      "symbol": "AAPL",
+      "name": "Apple Inc.",
+      "type": "STOCK",
+      "exchange": "NASDAQ",
+      "currency": "USD",
+      "label": "Mine",
+      "group": "STOCKS"
+    }
+  ],
+  "sectionOrder": [
+    "STOCKS",
+    "CRYPTO",
+    "INDICES",
+    "OTHER"
+  ],
+  "someFutureField": {
+    "ignored": true
+  }
+}

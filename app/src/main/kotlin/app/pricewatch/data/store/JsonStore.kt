@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -54,6 +55,19 @@ class JsonStore<T>(
     }
   }
 
+  /**
+   * Like [update], but writes the file before returning and throws [IOException] if it cannot be
+   * written: for changes whose failure must be reported, such as a restore.
+   */
+  suspend fun save(transform: (T) -> T) {
+    _value.update(transform)
+    synchronized(this) {
+      pendingWrite?.cancel()
+      pendingWrite = null
+    }
+    withContext(ioDispatcher) { writeMutex.withLock { writeOrThrow(_value.value) } }
+  }
+
   private fun read(): T? =
     try {
       if (file.exists()) FORMAT.decodeFromString(serializer, file.readText()) else null
@@ -68,13 +82,17 @@ class JsonStore<T>(
 
   private fun write(value: T) {
     try {
-      file.parentFile?.mkdirs()
-      val temp = File(file.parentFile, file.name + ".tmp")
-      temp.writeText(FORMAT.encodeToString(serializer, value))
-      Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+      writeOrThrow(value)
     } catch (_: IOException) {
       // Storage full or unavailable: the in-memory value stays correct for this session.
     }
+  }
+
+  private fun writeOrThrow(value: T) {
+    file.parentFile?.mkdirs()
+    val temp = File(file.parentFile, file.name + ".tmp")
+    temp.writeText(FORMAT.encodeToString(serializer, value))
+    Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
   }
 
   private companion object {

@@ -1,0 +1,12 @@
+{
+  "format": "pricewatch",
+  "formatVersion": 1,
+  "scope": "all",
+  "appVersion": "1.6",
+  "exportedAt": "2026-12-23T10:15:30Z",
+  "files": [
+    "watchlist.json",
+    "settings.json",
+    "portfolio.json"
+  ]
+}
