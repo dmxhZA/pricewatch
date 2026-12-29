@@ -44,6 +44,11 @@ class JsonStore<T>(
 
   fun update(transform: (T) -> T) {
     _value.update(transform)
+    scheduleWrite()
+  }
+
+  /** Writes the current value in the background, replacing a write not started yet. */
+  private fun scheduleWrite() {
     // Updates come from both the UI and background refreshes.
     synchronized(this) {
       pendingWrite?.cancel()
@@ -65,16 +70,23 @@ class JsonStore<T>(
       // Under the write lock from before the change is published until it is written or undone:
       // a background write queued meanwhile runs after, with the outcome.
       writeMutex.withLock {
-        synchronized(this@JsonStore) {
-          pendingWrite?.cancel()
-          pendingWrite = null
-        }
+        // A background write waiting to run is taken over: on success this write includes its
+        // change. On failure it is queued again below, so that other change is not lost.
+        val tookOver =
+          synchronized(this@JsonStore) {
+            val waiting = pendingWrite?.isActive == true
+            pendingWrite?.cancel()
+            pendingWrite = null
+            waiting
+          }
         _value.update(transform)
         try {
           writeOrThrow(_value.value)
         } catch (e: IOException) {
           // Only this change is undone; others made meanwhile stay, and are written after.
           rollback?.let { _value.update(it) }
+          // Runs once this lock is released, with the undone value and the other change.
+          if (tookOver) synchronized(this@JsonStore) { if (pendingWrite == null) scheduleWrite() }
           throw e
         }
       }

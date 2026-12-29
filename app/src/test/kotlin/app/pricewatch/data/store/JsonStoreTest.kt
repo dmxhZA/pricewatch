@@ -5,6 +5,7 @@ import java.io.IOException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.Serializable
@@ -52,5 +53,37 @@ class JsonStoreTest {
     assertTrue(written, written.contains("\"other\": 7"))
     assertFalse("the failed change never reaches the disk: $written", written.contains("OFF"))
     assertEquals(Prefs(lock = "ON", other = 7), store.value.value)
+  }
+
+  @Test
+  fun `a background write taken over by a failed checked save still happens`() = runTest {
+    val file = File(folder.root, "prefs.json")
+    // Background writes wait a moment, so a burst of changes is written once.
+    val store = JsonStore(file, Prefs.serializer(), Prefs(), backgroundScope, StandardTestDispatcher(testScheduler), writeDelayMillis = 500)
+    // Another setting changed: its write is waiting.
+    store.update { it.copy(other = 5) }
+    // The checked save takes it over, then cannot write.
+    File(file, "in-the-way").apply { parentFile.mkdirs() }.writeText("x")
+
+    val save =
+      async {
+        runCatching {
+          store.save(
+            rollback = { prefs ->
+              file.deleteRecursively() // storage works again
+              prefs.copy(lock = "ON")
+            }
+          ) { it.copy(lock = "OFF") }
+        }
+      }
+    runCurrent()
+    assertTrue(save.await().exceptionOrNull() is IOException)
+    // Past the background write's delay; it runs in the background scope.
+    advanceTimeBy(1_000)
+    runCurrent()
+
+    val written = file.readText()
+    assertTrue("the other change is on disk: $written", written.contains("\"other\": 5"))
+    assertFalse(written, written.contains("OFF"))
   }
 }
