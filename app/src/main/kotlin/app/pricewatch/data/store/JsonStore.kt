@@ -64,8 +64,9 @@ class JsonStore<T>(
    * Like [update], but writes the file before returning and throws [IOException] if it cannot be
    * written: for changes whose failure must be reported, such as a restore. With [rollback], a
    * failed change is undone before any other write can run, so none can put it on disk later.
+   * With [lock], the change is made and committed while holding it (see SettingsStore).
    */
-  suspend fun save(rollback: ((T) -> T)? = null, transform: (T) -> T) =
+  suspend fun save(rollback: ((T) -> T)? = null, lock: Any? = null, transform: (T) -> T) =
     withContext(ioDispatcher) {
       // Under the write lock from before the change is published until it is written or undone:
       // a background write queued meanwhile runs after, with the outcome.
@@ -79,7 +80,9 @@ class JsonStore<T>(
             pendingWrite = null
             waiting
           }
-        _value.update(transform)
+        // With [lock], the change and its commit happen while the caller holds it, so whatever
+        // else the caller changes under that lock sees the value before or after, never between.
+        if (lock != null) synchronized(lock) { _value.update(transform) } else _value.update(transform)
         try {
           writeOrThrow(_value.value)
         } catch (e: IOException) {

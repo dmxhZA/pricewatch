@@ -59,7 +59,15 @@ class BalanceRepository(
    * One submission waiting to be saved. Compared by identity, so a later submission of the same
    * values is still a different one: it is not taken for an earlier one that was saved or dropped.
    */
-  private class Pending<T>(val value: T)
+  private class Pending<T>(
+    val value: T,
+    /** Replacements queued when it was made: it belongs to the portfolio after that many. */
+    val epoch: Int,
+  )
+
+  /** Portfolio replacements queued, and run (or failed), so far; guarded by this. */
+  private var replacementsQueued = 0
+  private var replacementsRun = 0
 
   /**
    * The currency the recorded history is in: the balance currency when it was recorded or last
@@ -84,8 +92,8 @@ class BalanceRepository(
       // A second change on the same day replaces the first.
       _changes.update { list -> list.filterNot { it.assetId == asset.id && it.effectiveDate == change.effectiveDate } + change }
       _heldAssets.update { it + (asset.id to asset) }
-      unsaved[asset.id to change.effectiveDate] = Pending(change)
-      unsavedAssets[asset.id] = Pending(HeldAssetRow.of(asset))
+      unsaved[asset.id to change.effectiveDate] = Pending(change, replacementsQueued)
+      unsavedAssets[asset.id] = Pending(HeldAssetRow.of(asset), replacementsQueued)
       // Queued under the lock: a replacement queued meanwhile either sees this change and runs
       // after its save, or does not see it and runs before it.
       writer.submit(::saveUnsaved)
@@ -94,7 +102,12 @@ class BalanceRepository(
 
   /** Saves every change not saved yet, including ones an earlier failed save left behind. */
   private fun saveUnsaved() {
-    val (changes, assets) = synchronized(this) { unsaved.toMap() to unsavedAssets.toMap() }
+    // Only changes for the portfolio as it is now: one made after a replacement was queued waits
+    // for that replacement, or it would be saved before it and wiped by it.
+    val (changes, assets) =
+      synchronized(this) {
+        unsaved.filterValues { it.epoch <= replacementsRun } to unsavedAssets.filterValues { it.epoch <= replacementsRun }
+      }
     if (changes.isEmpty()) return
     holdingDao.save(assets.values.map { it.value }, changes.values.map { it.value })
     synchronized(this) {
@@ -122,7 +135,15 @@ class BalanceRepository(
         // after it, on the restored portfolio. The superseded ones are dropped only if the
         // replacement succeeds, so a failed one leaves them for the next save.
         val superseded = unsaved.toMap() to unsavedAssets.toMap()
-        writer.enqueue { replace(superseded, assets, holdings, changes, days) }
+        replacementsQueued++
+        writer.enqueue {
+          try {
+            replace(superseded, assets, holdings, changes, days)
+          } finally {
+            // Done either way: changes made after it was queued may be saved now.
+            synchronized(this) { replacementsRun++ }
+          }
+        }
       }
     replaced.await()
   }
