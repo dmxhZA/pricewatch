@@ -226,11 +226,11 @@ class SettingsStore(
   ) {
     val order = AssetGroup.completeOrder(sectionOrder)
     val parallelism = balanceParallelism.coerceIn(Settings.BALANCE_PARALLELISM_RANGE)
-    // Shown and saved together, under the save's lock and the setters' lock: a setting changed
-    // meanwhile ends the same in both, before or after the restore. On a failed write the
+    // Shown and saved together: published and committed under the save's lock and the setters'
+    // lock, so a setting changed meanwhile ends the same in both, before or after the restore. On a failed write the
     // restored values stay for this session.
-    preferences.save { saved ->
-      synchronized(changeLock) {
+    preferences.save(lock = changeLock) { saved ->
+      run {
         _settings.update {
           it.copy(
             autoRefreshSeconds = autoRefreshSeconds,
@@ -256,8 +256,8 @@ class SettingsStore(
   /** Sets the section order alone, for a restored watchlist; saved before returning, see [restore]. */
   suspend fun setSectionOrder(order: List<AssetGroup>) {
     val complete = AssetGroup.completeOrder(order)
-    preferences.save { saved ->
-      synchronized(changeLock) {
+    preferences.save(lock = changeLock) { saved ->
+      run {
         _settings.update { it.copy(sectionOrder = complete) }
         saved.copy(sectionOrder = complete)
       }

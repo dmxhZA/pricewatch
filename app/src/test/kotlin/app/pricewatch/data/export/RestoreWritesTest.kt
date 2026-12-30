@@ -162,6 +162,26 @@ class RestoreWritesTest {
     assertEquals(mapOf(Assets.bitcoin.id to 0.5, Assets.ether.id to 4.0), balance.holdings.value)
   }
 
+  @Test
+  fun `a save queued before a replacement does not take an edit made after it was queued`() = runTest {
+    val db = openDatabase(folder.root)
+    val writes = TestCoroutineScheduler()
+    val writer = DbWriter(CoroutineScope(Job() + StandardTestDispatcher(writes)), StandardTestDispatcher(writes))
+    val clock = { today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }
+    val balance = BalanceRepository(db.holdings(), db.balance(), writer, clock, zone = { ZoneOffset.UTC })
+
+    balance.setHolding(Assets.ether, 2.0) // its save is queued first
+    val restore = async { balance.replaceAll(listOf(Assets.bitcoin), mapOf(Assets.bitcoin.id to 0.5), emptyList(), emptyList()) }
+    runCurrent() // the replacement is queued behind it
+    balance.setHolding(Assets.apple, 3.0) // made after: belongs to the restored portfolio
+    writes.runCurrent()
+    runCurrent()
+    restore.await()
+
+    assertEquals(mapOf(Assets.bitcoin.id to 0.5, Assets.apple.id to 3.0), db.holdings().all().associate { it.assetId to it.quantity })
+    assertEquals(mapOf(Assets.bitcoin.id to 0.5, Assets.apple.id to 3.0), balance.holdings.value)
+  }
+
   private fun phone(dir: File = folder.newFolder()) =
     AppContainer(ApplicationProvider.getApplicationContext(), dir, http = FakeHttp { HttpResponse(503, "") }, cipher = FakeCipher())
 

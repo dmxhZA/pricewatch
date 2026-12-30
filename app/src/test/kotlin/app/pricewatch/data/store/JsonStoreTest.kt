@@ -86,4 +86,28 @@ class JsonStoreTest {
     assertTrue("the other change is on disk: $written", written.contains("\"other\": 5"))
     assertFalse(written, written.contains("OFF"))
   }
+
+  @Test
+  fun `with a lock, the change is committed before anyone else holding that lock looks`() = runTest {
+    val file = File(folder.root, "prefs.json")
+    val store = JsonStore(file, Prefs.serializer(), Prefs(), backgroundScope, StandardTestDispatcher(testScheduler))
+    val lock = Any()
+    var seen: Prefs? = null
+    val looker = Thread { synchronized(lock) { seen = store.value.value } }
+
+    val save =
+      async {
+        store.save(lock = lock) { prefs ->
+          // Someone else wants the lock while the change is being made: they must see it done.
+          looker.start()
+          Thread.sleep(100)
+          prefs.copy(other = 9)
+        }
+      }
+    runCurrent()
+    save.await()
+    looker.join(5_000)
+
+    assertEquals(9, seen?.other)
+  }
 }
