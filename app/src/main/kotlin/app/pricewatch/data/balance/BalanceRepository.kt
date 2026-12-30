@@ -86,8 +86,10 @@ class BalanceRepository(
       _heldAssets.update { it + (asset.id to asset) }
       unsaved[asset.id to change.effectiveDate] = Pending(change)
       unsavedAssets[asset.id] = Pending(HeldAssetRow.of(asset))
+      // Queued under the lock: a replacement queued meanwhile either sees this change and runs
+      // after its save, or does not see it and runs before it.
+      writer.submit(::saveUnsaved)
     }
-    writer.submit(::saveUnsaved)
   }
 
   /** Saves every change not saved yet, including ones an earlier failed save left behind. */
@@ -113,12 +115,26 @@ class BalanceRepository(
     changes: List<HoldingChangeRow>,
     days: List<BalanceDayRow>,
   ) {
-    writer.call {
-      // In the write queue, so every save queued before this one has run, and every one queued
-      // after it runs on the restored portfolio. The changes still unsaved here belong to the
-      // portfolio being replaced; they are dropped only if the replacement succeeds, so a failed
-      // one leaves them for the next save.
-      val superseded = synchronized(this) { unsaved.toMap() to unsavedAssets.toMap() }
+    val replaced =
+      synchronized(this) {
+        // The changes unsaved when the replacement is queued belong to the portfolio it replaces;
+        // their saves, if still to run, run before it. A change made after it is queued is saved
+        // after it, on the restored portfolio. The superseded ones are dropped only if the
+        // replacement succeeds, so a failed one leaves them for the next save.
+        val superseded = unsaved.toMap() to unsavedAssets.toMap()
+        writer.enqueue { replace(superseded, assets, holdings, changes, days) }
+      }
+    replaced.await()
+  }
+
+  private fun replace(
+    superseded: Pair<Map<Pair<String, String>, Pending<HoldingChangeRow>>, Map<String, Pending<HeldAssetRow>>>,
+    assets: List<Asset>,
+    holdings: Map<String, Double>,
+    changes: List<HoldingChangeRow>,
+    days: List<BalanceDayRow>,
+  ) {
+    run {
       holdingDao.replacePortfolio(
         assets.map { HeldAssetRow.of(it) },
         holdings.map { (id, quantity) -> HoldingRow(id, quantity) },

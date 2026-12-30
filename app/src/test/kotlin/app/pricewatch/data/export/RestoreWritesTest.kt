@@ -26,6 +26,8 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -138,6 +140,26 @@ class RestoreWritesTest {
     assertEquals(5.0, db.holdings().all().single { it.assetId == Assets.ether.id }.quantity, 0.0)
     assertTrue(db.holdings().heldAssets().any { it.id == Assets.ether.id })
     assertEquals(5.0, balance.holdings.value[Assets.ether.id])
+  }
+
+  @Test
+  fun `an edit made after a replacement is queued, before it runs, is saved after it`() = runTest {
+    val db = openDatabase(folder.root)
+    // Writes run only when this scheduler is advanced: the replacement waits in the queue.
+    val writes = TestCoroutineScheduler()
+    val writer = DbWriter(CoroutineScope(Job() + StandardTestDispatcher(writes)), StandardTestDispatcher(writes))
+    val clock = { today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }
+    val balance = BalanceRepository(db.holdings(), db.balance(), writer, clock, zone = { ZoneOffset.UTC })
+
+    val restore = async { balance.replaceAll(listOf(Assets.bitcoin), mapOf(Assets.bitcoin.id to 0.5), emptyList(), emptyList()) }
+    runCurrent() // queued, not run
+    balance.setHolding(Assets.ether, 4.0)
+    writes.runCurrent() // the replacement, then the edit's save
+    runCurrent()
+    restore.await()
+
+    assertEquals(4.0, db.holdings().all().single { it.assetId == Assets.ether.id }.quantity, 0.0)
+    assertEquals(mapOf(Assets.bitcoin.id to 0.5, Assets.ether.id to 4.0), balance.holdings.value)
   }
 
   private fun phone(dir: File = folder.newFolder()) =
