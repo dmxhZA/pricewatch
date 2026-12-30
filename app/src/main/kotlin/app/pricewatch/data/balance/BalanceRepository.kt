@@ -104,16 +104,21 @@ class BalanceRepository(
   private fun saveUnsaved() {
     // Only changes for the portfolio as it is now: one made after a replacement was queued waits
     // for that replacement, or it would be saved before it and wiped by it.
-    val (changes, assets) =
+    val (changes, assets, run) =
       synchronized(this) {
-        unsaved.filterValues { it.epoch <= replacementsRun } to unsavedAssets.filterValues { it.epoch <= replacementsRun }
+        val changes = unsaved.filterValues { it.epoch <= replacementsRun }
+        // Each change is saved with its asset's row, even one submitted after a replacement was
+        // queued (the asset changed again, say after midnight): the row describes the asset.
+        val needed = changes.values.mapTo(HashSet()) { it.value.assetId }
+        Triple(changes, unsavedAssets.filter { (id, row) -> row.epoch <= replacementsRun || id in needed }, replacementsRun)
       }
     if (changes.isEmpty()) return
     holdingDao.save(assets.values.map { it.value }, changes.values.map { it.value })
     synchronized(this) {
       // Only what was saved; a newer change made meanwhile stays for the next save.
       changes.forEach { (key, change) -> if (unsaved[key] === change) unsaved.remove(key) }
-      assets.forEach { (id, row) -> if (unsavedAssets[id] === row) unsavedAssets.remove(id) }
+      // A row of a later epoch stays pending too: the replacement it waits for will wipe it.
+      assets.forEach { (id, row) -> if (unsavedAssets[id] === row && row.epoch <= run) unsavedAssets.remove(id) }
     }
   }
 

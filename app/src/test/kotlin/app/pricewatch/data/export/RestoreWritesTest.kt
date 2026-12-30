@@ -182,6 +182,42 @@ class RestoreWritesTest {
     assertEquals(mapOf(Assets.bitcoin.id to 0.5, Assets.apple.id to 3.0), balance.holdings.value)
   }
 
+  /** Records each save, to check that every change goes with its asset's row. */
+  private class RecordingHoldingDao(private val dao: HoldingDao) : HoldingDao by dao {
+    val saves = mutableListOf<Pair<List<HeldAssetRow>, List<HoldingChangeRow>>>()
+
+    override fun save(assets: List<HeldAssetRow>, changes: List<HoldingChangeRow>) {
+      saves += assets to changes
+      dao.save(assets, changes)
+    }
+  }
+
+  @Test
+  fun `a change is saved with its asset's row even when that row was submitted again after a replacement was queued`() = runTest {
+    val db = openDatabase(folder.root)
+    val dao = RecordingHoldingDao(db.holdings())
+    val writes = TestCoroutineScheduler()
+    val writer = DbWriter(CoroutineScope(Job() + StandardTestDispatcher(writes)), StandardTestDispatcher(writes))
+    var day = today
+    val clock = { day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }
+    val balance = BalanceRepository(dao, db.balance(), writer, clock, zone = { ZoneOffset.UTC })
+
+    balance.setHolding(Assets.ether, 2.0) // saved before the replacement
+    val restore = async { balance.replaceAll(listOf(Assets.bitcoin), mapOf(Assets.bitcoin.id to 0.5), emptyList(), emptyList()) }
+    runCurrent()
+    day = day.plusDays(1) // after midnight: a new change of the same asset, for the restored portfolio
+    balance.setHolding(Assets.ether, 3.0)
+    writes.runCurrent()
+    runCurrent()
+    restore.await()
+
+    dao.saves.forEach { (assets, changes) ->
+      changes.forEach { change -> assertTrue("${change.assetId} saved without its row", assets.any { it.id == change.assetId }) }
+    }
+    assertEquals(mapOf(Assets.bitcoin.id to 0.5, Assets.ether.id to 3.0), db.holdings().all().associate { it.assetId to it.quantity })
+    assertTrue(db.holdings().heldAssets().any { it.id == Assets.ether.id })
+  }
+
   private fun phone(dir: File = folder.newFolder()) =
     AppContainer(ApplicationProvider.getApplicationContext(), dir, http = FakeHttp { HttpResponse(503, "") }, cipher = FakeCipher())
 
