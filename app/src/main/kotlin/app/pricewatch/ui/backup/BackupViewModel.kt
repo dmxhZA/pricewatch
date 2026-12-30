@@ -237,7 +237,8 @@ class BackupViewModel(
     restoreJob?.cancel()
     restoreJob = null
     opened = null
-    state.update { it.copy(work = null, restore = null) }
+    // Only the restore's own work stops; a save in progress stays busy until it is done.
+    state.update { it.copy(work = it.work.takeUnless { work -> work == BackupWork.OPENING }, restore = null) }
   }
 
   fun messageShown() = state.update { it.copy(message = null) }
