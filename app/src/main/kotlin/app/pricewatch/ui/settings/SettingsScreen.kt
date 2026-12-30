@@ -60,17 +60,41 @@ import app.pricewatch.data.model.ErrorKind
 import app.pricewatch.data.source.ApiUsage
 import app.pricewatch.data.news.NewsSource
 import app.pricewatch.data.source.TwelveDataSource
+import app.pricewatch.data.security.PortfolioLock
 import app.pricewatch.data.store.Settings
+import app.pricewatch.ui.lock.UnlockResult
+import app.pricewatch.ui.lock.UnlockOutcome
+import app.pricewatch.ui.lock.rememberRequestName
+import app.pricewatch.ui.lock.rememberUnlockRequest
 import app.pricewatch.ui.common.appContainer
 import app.pricewatch.ui.common.shortMessage
 import app.pricewatch.ui.theme.PriceWatchTheme
 
 @Composable
-fun SettingsRoute(onBack: () -> Unit, onAbout: () -> Unit) {
+fun SettingsRoute(onBack: () -> Unit, onAbout: () -> Unit, onBackup: () -> Unit = {}) {
   val container = appContainer()
   val viewModel = viewModel { SettingsViewModel(container.settingsStore, container.twelveData) }
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
+  val unlock = rememberUnlockRequest()
+  // In the view model, so a note from a save that ends after the phone turned still shows.
+  val lockNote by viewModel.portfolioLockNote.collectAsStateWithLifecycle()
+  // The choice waiting for the phone's lock; kept if the phone turns while the prompt is open.
+  val lockRequest = rememberRequestName("settings-lock")
+  var pendingLock by rememberSaveable { mutableStateOf<String?>(null) }
+  UnlockOutcome(lockRequest) { result ->
+    val lock = pendingLock?.let { name -> PortfolioLock.entries.firstOrNull { it.name == name } }
+    pendingLock = null
+    if (lock != null) {
+      when (result) {
+        UnlockResult.UNLOCKED -> viewModel.setPortfolioLock(lock)
+        // The screen lock went away meanwhile: the same rules as choosing without one.
+        UnlockResult.UNAVAILABLE ->
+          if (lock.enabled) viewModel.showPortfolioLockNote(NO_SCREEN_LOCK) else viewModel.setPortfolioLock(lock)
+        UnlockResult.CANCELLED -> {}
+      }
+    }
+  }
   SettingsScreen(
     state = state,
     onApiKeyChange = viewModel::setApiKey,
@@ -80,7 +104,25 @@ fun SettingsRoute(onBack: () -> Unit, onAbout: () -> Unit) {
     onBalanceCurrencyChange = viewModel::setBalanceCurrency,
     onBalanceUpdateHoursChange = viewModel::setBalanceUpdateHours,
     onBalanceParallelismChange = viewModel::setBalanceParallelism,
+    portfolioLockNote = lockNote,
+    onPortfolioLockChange = { lock ->
+      val current = state.settings.portfolioLock
+      viewModel.showPortfolioLockNote(null)
+      when {
+        lock == current -> {}
+        // Without a screen lock there is nothing to ask for, so nothing to switch on.
+        lock.enabled && !unlock.available -> viewModel.showPortfolioLockNote(NO_SCREEN_LOCK)
+        // Nothing to ask for: anyone holding the phone could set a lock and get in anyway.
+        !unlock.available -> viewModel.setPortfolioLock(lock)
+        // Any change is confirmed with the phone's lock, so someone else can't loosen it.
+        else -> {
+          pendingLock = lock.name
+          unlock.ask(lockRequest, "Change the Portfolio lock", "Confirm it's you", again = true)
+        }
+      }
+    },
     onAbout = onAbout,
+    onBackup = onBackup,
     onGetKey = {
       try {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(TwelveDataSource.SIGN_UP_URL)))
@@ -105,7 +147,10 @@ fun SettingsScreen(
   onBalanceCurrencyChange: (String) -> Unit = {},
   onBalanceUpdateHoursChange: (Int) -> Unit = {},
   onBalanceParallelismChange: (Int) -> Unit = {},
+  portfolioLockNote: String? = null,
+  onPortfolioLockChange: (PortfolioLock) -> Unit = {},
   onAbout: () -> Unit = {},
+  onBackup: () -> Unit = {},
 ) {
   Scaffold(
     topBar = {
@@ -169,23 +214,56 @@ fun SettingsScreen(
       HorizontalDivider(Modifier.padding(top = 16.dp))
       SectionTitle("Portfolio")
       BalanceSettings(state.settings, onBalanceCurrencyChange, onBalanceUpdateHoursChange, onBalanceParallelismChange)
+      PortfolioLockSettings(state.settings.portfolioLock, portfolioLockNote, onPortfolioLockChange)
 
       HorizontalDivider(Modifier.padding(top = 16.dp))
+      LinkRow("Back up & restore", "Save your watchlist or everything to a file, or restore a backup", onBackup)
+      LinkRow("About PriceWatch", "Version, data sources, last updates and privacy", onAbout)
+    }
+  }
+}
+
+private const val NO_SCREEN_LOCK = "Set a screen lock on your phone first: a PIN, pattern, password or fingerprint."
+
+@Composable
+private fun PortfolioLockSettings(selected: PortfolioLock, note: String?, onChange: (PortfolioLock) -> Unit) {
+  Text(
+    "Lock Portfolio",
+    style = MaterialTheme.typography.bodyLarge,
+    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp),
+  )
+  Paragraph(
+    "Ask for your fingerprint, face or phone PIN before showing your holdings. Your balance history is still recorded in the background."
+  )
+  Column(Modifier.selectableGroup()) {
+    PortfolioLock.entries.forEach { lock ->
       Row(
-        Modifier.fillMaxWidth().clickable(onClick = onAbout).padding(horizontal = 16.dp, vertical = 16.dp),
+        modifier =
+          Modifier.fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .selectable(selected = lock == selected, role = Role.RadioButton, onClick = { onChange(lock) })
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Column(Modifier.weight(1f)) {
-          Text("About PriceWatch", style = MaterialTheme.typography.bodyLarge)
-          Text(
-            "Version, data sources, last updates and privacy",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+        RadioButton(selected = lock == selected, onClick = null)
+        Text(lock.label, modifier = Modifier.padding(start = 16.dp))
       }
     }
+  }
+  note?.let { Paragraph(it, isError = true) }
+}
+
+@Composable
+private fun LinkRow(title: String, detail: String, onClick: () -> Unit) {
+  Row(
+    Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 16.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Column(Modifier.weight(1f)) {
+      Text(title, style = MaterialTheme.typography.bodyLarge)
+      Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
   }
 }
 

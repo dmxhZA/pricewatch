@@ -1,0 +1,7 @@
+{
+  "autoRefreshSeconds": 300,
+  "newsSource": "YAHOO",
+  "balanceCurrency": "EUR",
+  "balanceUpdateHours": 24,
+  "balanceParallelism": 5
+}

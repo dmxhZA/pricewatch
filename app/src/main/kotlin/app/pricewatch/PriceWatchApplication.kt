@@ -2,6 +2,7 @@ package app.pricewatch
 
 import android.app.Application
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import app.pricewatch.data.MarketRepository
 import app.pricewatch.data.balance.AssetRemoval
@@ -10,6 +11,12 @@ import app.pricewatch.data.balance.BalanceUpdater
 import app.pricewatch.data.balance.BalanceWorker
 import app.pricewatch.data.balance.ExchangeRates
 import app.pricewatch.data.db.DbWriter
+import app.pricewatch.data.export.Exporter
+import app.pricewatch.data.security.PortfolioGuard
+import app.pricewatch.ui.lock.BiometricUnlocker
+import app.pricewatch.ui.lock.UnlockBroker
+import app.pricewatch.ui.lock.Unlocker
+import app.pricewatch.data.export.Importer
 import app.pricewatch.data.history.PriceHistory
 import app.pricewatch.data.history.Resolution
 import app.pricewatch.data.model.DataException
@@ -59,6 +66,10 @@ class AppContainer(
   cipher: SecretCipher = KeystoreSecretCipher(),
   /** Schedules the background balance update every given number of hours; tests leave it out. */
   scheduleBalanceUpdates: ((Int) -> Unit)? = null,
+  /** Asks for the phone's lock for Portfolio; tests answer without a prompt. */
+  val unlocker: Unlocker = BiometricUnlocker(),
+  /** For how long the app was away: forward-only and counting sleep, unlike [clock]. */
+  elapsedClock: () -> Long = SystemClock::elapsedRealtime,
 ) {
   val database = PriceDatabase.open(context, File(storageDir, PriceDatabase.FILE_NAME))
 
@@ -85,6 +96,12 @@ class AppContainer(
     )
 
   val watchlistStore = WatchlistStore(database.assets(), writer)
+
+  /** Whether Portfolio is unlocked, when its lock is on. */
+  val portfolioGuard = PortfolioGuard({ settingsStore.settings.value.portfolioLock }, elapsedClock)
+
+  /** Unlock prompts and their outcomes, across the phone turning. */
+  val unlockBroker = UnlockBroker()
 
   val twelveData = TwelveDataSource(http, apiKey = { settingsStore.settings.value.twelveDataApiKey }, clock = clock)
 
@@ -128,6 +145,18 @@ class AppContainer(
       ioDispatcher = ioDispatcher,
       clock = clock,
     )
+
+  /** Backups never include the API key; see docs/data-format.md. */
+  val exporter =
+    Exporter(
+      watchlistStore,
+      settingsStore,
+      balance,
+      appVersion = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull(),
+      clock = clock,
+    )
+
+  val importer = Importer(watchlistStore, settingsStore, balance, balanceUpdater, repository)
 
   /**
    * Brings the daily history of every watchlist asset up to date, at most the chosen number at a

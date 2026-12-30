@@ -64,11 +64,23 @@ charts show the stored bars ("Offline · chart up to …"), the watchlist keeps 
 The background job brings every asset's daily history up to date once a day (or as set); finer
 tiers are only fetched when their chart is opened.
 
-## Export format
+## Back up and restore
 
-A future export/import uses a versioned JSON file described in
-[docs/data-format.md](docs/data-format.md), separate from the database schema, so files from every
-earlier version stay importable.
+**Settings → Back up & restore** saves a zip file wherever you choose (the phone, Google Drive, a
+USB stick) and restores one:
+
+- **Watchlist only**: the assets, their names and sections. About 1 KB.
+- **Everything**: the watchlist, the settings and the portfolio with its history.
+- **Protect with a password** (optional): the data is encrypted with AES-256-GCM, with a key derived
+  from the password (PBKDF2-SHA256, 600,000 rounds). Without the password nobody can open it, you
+  included. Without a password the zip holds plain JSON files any unzip tool opens.
+
+The Twelve Data API key is never included. Restoring a watchlist backup adds the assets you don't
+have and removes nothing; restoring a full backup replaces the watchlist, settings and portfolio,
+after showing what the backup holds. Prices and charts download again.
+
+The format is described in [docs/data-format.md](docs/data-format.md). It is separate from the
+database schema, so backups from every earlier version stay restorable.
 
 ## Portfolio
 
@@ -89,6 +101,19 @@ sources, when prices and the portfolio history were last updated, and the privac
 - Each update costs one Twelve Data credit per stock, ETF or currency pair held (the daily-history
   request); crypto is free. Opening Portfolio or pressing **Update now** also refreshes the quotes
   of held assets that are due, at one credit each.
+
+### Portfolio lock
+
+**Settings → Portfolio → Lock Portfolio** asks for your fingerprint, face or phone PIN before
+Portfolio shows anything. It uses Android's standard prompt (`androidx.biometric`), so there is no
+separate password to remember; the phone needs a screen lock. Choose when it locks again: when you
+leave the app, 1 or 5 minutes after you leave, or every time you open Portfolio. Off by default.
+
+- Changing the setting asks for the phone's lock, so nobody else can loosen it.
+- While the lock is on, Portfolio stays out of screenshots and the recent-apps preview.
+- Saving an **Everything** backup and restoring a full one ask too, since both hold your portfolio.
+- It locks the screen, not the data: the background job keeps recording your balance. The data is
+  in the app's private storage, which Android keeps from other apps and encrypts with the phone.
 
 ## Releases
 

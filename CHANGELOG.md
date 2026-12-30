@@ -12,8 +12,15 @@ on this machine; see the release-local-apk skill.
   soon after ask for nothing. The portfolio and the charts share the same daily bars.
 - Removing an asset from the watchlist deletes its stored price history (its portfolio history
   stays).
-- Groundwork for exporting and importing your data, in a format that stays readable by later
+- **Back up and restore**, under Settings → Back up & restore. Save the watchlist alone (about 1 KB)
+  or everything (watchlist, settings, portfolio and its history) to a zip file anywhere you like,
+  optionally protected with a password. Restoring shows what the backup holds first; a watchlist
+  backup only adds what is missing. The API key is never included. Backups stay restorable by later
   versions.
+- **Lock Portfolio** with your fingerprint, face or phone PIN, under Settings → Portfolio. Choose
+  when it locks again: when you leave the app, 1 or 5 minutes later, or every time you open it.
+  While it's on, Portfolio is hidden from screenshots and the recent-apps preview, and full backups
+  and restores ask for the lock too.
 
 ## 1.5 (versionCode 6)
 
