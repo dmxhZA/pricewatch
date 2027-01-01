@@ -136,9 +136,20 @@ class SettingsStore(
     return if (legacy != null && apiKeys.legacyPending()) legacy else ""
   }
 
+  /**
+   * Changes what shows and what is saved as one step. A restore saving meanwhile (see [restore])
+   * takes the same lock, so each setting ends the same on screen and on disk.
+   */
+  private fun change(shown: (Settings) -> Settings, saved: (DevicePreferences) -> DevicePreferences) =
+    synchronized(changeLock) {
+      _settings.update(shown)
+      preferences.update(saved)
+    }
+
+  private val changeLock = Any()
+
   fun setAutoRefreshSeconds(seconds: Int) {
-    _settings.update { it.copy(autoRefreshSeconds = seconds) }
-    preferences.update { it.copy(autoRefreshSeconds = seconds) }
+    change({ it.copy(autoRefreshSeconds = seconds) }, { it.copy(autoRefreshSeconds = seconds) })
   }
 
   /**
@@ -146,26 +157,24 @@ class SettingsStore(
    * that are empty, and so hidden, keep their places and are skipped over.
    */
   fun moveSection(group: AssetGroup, offset: Int, shown: Collection<AssetGroup>) {
-    val order = movedSection(_settings.value.sectionOrder, group, offset, shown)
-    if (order == _settings.value.sectionOrder) return
-    _settings.update { it.copy(sectionOrder = order) }
-    preferences.update { it.copy(sectionOrder = order) }
+    synchronized(changeLock) {
+      val order = movedSection(_settings.value.sectionOrder, group, offset, shown)
+      if (order == _settings.value.sectionOrder) return
+      change({ it.copy(sectionOrder = order) }, { it.copy(sectionOrder = order) })
+    }
   }
 
   fun setBalanceCurrency(currency: String) {
-    _settings.update { it.copy(balanceCurrency = currency) }
-    preferences.update { it.copy(balanceCurrency = currency) }
+    change({ it.copy(balanceCurrency = currency) }, { it.copy(balanceCurrency = currency) })
   }
 
   fun setBalanceUpdateHours(hours: Int) {
-    _settings.update { it.copy(balanceUpdateHours = hours) }
-    preferences.update { it.copy(balanceUpdateHours = hours) }
+    change({ it.copy(balanceUpdateHours = hours) }, { it.copy(balanceUpdateHours = hours) })
   }
 
   fun setBalanceParallelism(requests: Int) {
     val value = requests.coerceIn(Settings.BALANCE_PARALLELISM_RANGE)
-    _settings.update { it.copy(balanceParallelism = value) }
-    preferences.update { it.copy(balanceParallelism = value) }
+    change({ it.copy(balanceParallelism = value) }, { it.copy(balanceParallelism = value) })
   }
 
   /** When the balance was last updated; device state rather than a setting, kept in the same file. */
@@ -199,8 +208,7 @@ class SettingsStore(
 
   /** Remembers the choices of a backup, to offer them again. */
   fun setBackupChoice(scope: BackupScope, protected: Boolean) {
-    _settings.update { it.copy(backupScope = scope, backupProtected = protected) }
-    preferences.update { it.copy(backupScope = scope.fileTag, backupProtected = protected) }
+    change({ it.copy(backupScope = scope, backupProtected = protected) }, { it.copy(backupScope = scope.fileTag, backupProtected = protected) })
   }
 
   /**
@@ -218,38 +226,46 @@ class SettingsStore(
   ) {
     val order = AssetGroup.completeOrder(sectionOrder)
     val parallelism = balanceParallelism.coerceIn(Settings.BALANCE_PARALLELISM_RANGE)
-    _settings.update {
-      it.copy(
-        autoRefreshSeconds = autoRefreshSeconds,
-        newsSource = newsSource,
-        sectionOrder = order,
-        balanceCurrency = balanceCurrency,
-        balanceUpdateHours = balanceUpdateHours,
-        balanceParallelism = parallelism,
-      )
-    }
-    preferences.save {
-      it.copy(
-        autoRefreshSeconds = autoRefreshSeconds,
-        newsSource = newsSource,
-        sectionOrder = order,
-        balanceCurrency = balanceCurrency,
-        balanceUpdateHours = balanceUpdateHours,
-        balanceParallelism = parallelism,
-      )
+    // Shown and saved together: published and committed under the save's lock and the setters'
+    // lock, so a setting changed meanwhile ends the same in both, before or after the restore. On a failed write the
+    // restored values stay for this session.
+    preferences.save(lock = changeLock) { saved ->
+      run {
+        _settings.update {
+          it.copy(
+            autoRefreshSeconds = autoRefreshSeconds,
+            newsSource = newsSource,
+            sectionOrder = order,
+            balanceCurrency = balanceCurrency,
+            balanceUpdateHours = balanceUpdateHours,
+            balanceParallelism = parallelism,
+          )
+        }
+        saved.copy(
+          autoRefreshSeconds = autoRefreshSeconds,
+          newsSource = newsSource,
+          sectionOrder = order,
+          balanceCurrency = balanceCurrency,
+          balanceUpdateHours = balanceUpdateHours,
+          balanceParallelism = parallelism,
+        )
+      }
     }
   }
 
   /** Sets the section order alone, for a restored watchlist; saved before returning, see [restore]. */
   suspend fun setSectionOrder(order: List<AssetGroup>) {
     val complete = AssetGroup.completeOrder(order)
-    _settings.update { it.copy(sectionOrder = complete) }
-    preferences.save { it.copy(sectionOrder = complete) }
+    preferences.save(lock = changeLock) { saved ->
+      run {
+        _settings.update { it.copy(sectionOrder = complete) }
+        saved.copy(sectionOrder = complete)
+      }
+    }
   }
 
   fun setNewsSource(source: NewsSource) {
-    _settings.update { it.copy(newsSource = source) }
-    preferences.update { it.copy(newsSource = source) }
+    change({ it.copy(newsSource = source) }, { it.copy(newsSource = source) })
   }
 }
 

@@ -236,9 +236,13 @@ class BackupViewModelTest {
     vm.restore()
 
     assertEquals(BackupWork.SAVING, vm.uiState.value.work)
+    // Cancelling the preview does not end the save's busy state.
+    vm.cancelRestore()
+    assertEquals(BackupWork.SAVING, vm.uiState.value.work)
+    assertEquals(null, vm.uiState.value.restore)
     dispatcher.scheduler.advanceUntilIdle()
     assertTrue("not restored", other.watchlistStore.assets.value.isEmpty())
-    assertTrue("the preview is still there to restore", vm.uiState.value.restore is RestoreStep.Ready)
+    assertEquals("the save ends its own busy state", null, vm.uiState.value.work)
   }
 
   @Test

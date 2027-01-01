@@ -26,6 +26,8 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -138,6 +140,82 @@ class RestoreWritesTest {
     assertEquals(5.0, db.holdings().all().single { it.assetId == Assets.ether.id }.quantity, 0.0)
     assertTrue(db.holdings().heldAssets().any { it.id == Assets.ether.id })
     assertEquals(5.0, balance.holdings.value[Assets.ether.id])
+  }
+
+  @Test
+  fun `an edit made after a replacement is queued, before it runs, is saved after it`() = runTest {
+    val db = openDatabase(folder.root)
+    // Writes run only when this scheduler is advanced: the replacement waits in the queue.
+    val writes = TestCoroutineScheduler()
+    val writer = DbWriter(CoroutineScope(Job() + StandardTestDispatcher(writes)), StandardTestDispatcher(writes))
+    val clock = { today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }
+    val balance = BalanceRepository(db.holdings(), db.balance(), writer, clock, zone = { ZoneOffset.UTC })
+
+    val restore = async { balance.replaceAll(listOf(Assets.bitcoin), mapOf(Assets.bitcoin.id to 0.5), emptyList(), emptyList()) }
+    runCurrent() // queued, not run
+    balance.setHolding(Assets.ether, 4.0)
+    writes.runCurrent() // the replacement, then the edit's save
+    runCurrent()
+    restore.await()
+
+    assertEquals(4.0, db.holdings().all().single { it.assetId == Assets.ether.id }.quantity, 0.0)
+    assertEquals(mapOf(Assets.bitcoin.id to 0.5, Assets.ether.id to 4.0), balance.holdings.value)
+  }
+
+  @Test
+  fun `a save queued before a replacement does not take an edit made after it was queued`() = runTest {
+    val db = openDatabase(folder.root)
+    val writes = TestCoroutineScheduler()
+    val writer = DbWriter(CoroutineScope(Job() + StandardTestDispatcher(writes)), StandardTestDispatcher(writes))
+    val clock = { today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }
+    val balance = BalanceRepository(db.holdings(), db.balance(), writer, clock, zone = { ZoneOffset.UTC })
+
+    balance.setHolding(Assets.ether, 2.0) // its save is queued first
+    val restore = async { balance.replaceAll(listOf(Assets.bitcoin), mapOf(Assets.bitcoin.id to 0.5), emptyList(), emptyList()) }
+    runCurrent() // the replacement is queued behind it
+    balance.setHolding(Assets.apple, 3.0) // made after: belongs to the restored portfolio
+    writes.runCurrent()
+    runCurrent()
+    restore.await()
+
+    assertEquals(mapOf(Assets.bitcoin.id to 0.5, Assets.apple.id to 3.0), db.holdings().all().associate { it.assetId to it.quantity })
+    assertEquals(mapOf(Assets.bitcoin.id to 0.5, Assets.apple.id to 3.0), balance.holdings.value)
+  }
+
+  /** Records each save, to check that every change goes with its asset's row. */
+  private class RecordingHoldingDao(private val dao: HoldingDao) : HoldingDao by dao {
+    val saves = mutableListOf<Pair<List<HeldAssetRow>, List<HoldingChangeRow>>>()
+
+    override fun save(assets: List<HeldAssetRow>, changes: List<HoldingChangeRow>) {
+      saves += assets to changes
+      dao.save(assets, changes)
+    }
+  }
+
+  @Test
+  fun `a change is saved with its asset's row even when that row was submitted again after a replacement was queued`() = runTest {
+    val db = openDatabase(folder.root)
+    val dao = RecordingHoldingDao(db.holdings())
+    val writes = TestCoroutineScheduler()
+    val writer = DbWriter(CoroutineScope(Job() + StandardTestDispatcher(writes)), StandardTestDispatcher(writes))
+    var day = today
+    val clock = { day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }
+    val balance = BalanceRepository(dao, db.balance(), writer, clock, zone = { ZoneOffset.UTC })
+
+    balance.setHolding(Assets.ether, 2.0) // saved before the replacement
+    val restore = async { balance.replaceAll(listOf(Assets.bitcoin), mapOf(Assets.bitcoin.id to 0.5), emptyList(), emptyList()) }
+    runCurrent()
+    day = day.plusDays(1) // after midnight: a new change of the same asset, for the restored portfolio
+    balance.setHolding(Assets.ether, 3.0)
+    writes.runCurrent()
+    runCurrent()
+    restore.await()
+
+    dao.saves.forEach { (assets, changes) ->
+      changes.forEach { change -> assertTrue("${change.assetId} saved without its row", assets.any { it.id == change.assetId }) }
+    }
+    assertEquals(mapOf(Assets.bitcoin.id to 0.5, Assets.ether.id to 3.0), db.holdings().all().associate { it.assetId to it.quantity })
+    assertTrue(db.holdings().heldAssets().any { it.id == Assets.ether.id })
   }
 
   private fun phone(dir: File = folder.newFolder()) =
