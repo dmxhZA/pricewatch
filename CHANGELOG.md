@@ -20,15 +20,17 @@ Under **Settings → Back up & restore**:
   history. It's a zip file you can keep anywhere, optionally protected with a password.
 - Restoring shows what the backup holds before anything changes. A watchlist backup only adds what
   is missing; a full backup replaces the watchlist, settings and portfolio.
-- The Twelve Data API key is never included. Backups stay restorable by later versions.
+- The Twelve Data API key and the Portfolio lock are never included: on a new phone, enter the key
+  and turn the lock on again. Backups stay restorable by later versions.
 
 ### Lock Portfolio
 Under **Settings → Portfolio → Lock Portfolio**:
 - Asks for your fingerprint, face or phone PIN before Portfolio shows anything.
 - Choose when it locks again: when you leave the app, 1 or 5 minutes after you leave, or every time
   you open Portfolio. Off by default; changing it asks for the lock.
-- While it's on, Portfolio is hidden from screenshots and the recent-apps preview, and saving or
-  restoring a full backup asks for the lock too.
+- While it's on, Portfolio is hidden from screenshots and the recent-apps preview. While Portfolio
+  is locked, saving or restoring a full backup asks for the lock too; right after you've unlocked
+  it, it doesn't ask again.
 
 ### Upgrading
 Install over 1.5: your watchlist, portfolio, API key and settings stay. The database is upgraded
