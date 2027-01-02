@@ -3,6 +3,12 @@
 What changed in each PriceWatch release, newest first. Releases are installed from the APK built
 on this machine; see the release-local-apk skill.
 
+## Unreleased
+
+- **Portfolio follows your watchlist:** the amounts you own are grouped under the same sections
+  (Crypto, Stocks, Indices & ETFs, Other), in the order you chose for the watchlist, with each
+  asset in its watchlist place.
+
 ## 1.6 (versionCode 7)
 
 ### Works offline, with fewer requests

@@ -36,6 +36,8 @@ import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import app.pricewatch.data.security.PortfolioLock
+import androidx.compose.ui.test.isHeading
+import app.pricewatch.testing.Assets
 import app.pricewatch.ui.lock.UnlockResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -609,6 +611,23 @@ class AppFlowTest {
 
     waitForText("Couldn't save the setting, so it stays as it was. Try again.")
     assertEquals(PortfolioLock.OFF, app.container.settingsStore.settings.value.portfolioLock)
+  }
+
+  @Test
+  fun `the portfolio lists holdings by the watchlist's sections, in its order`() {
+    compose.runOnUiThread {
+      app.container.watchlistStore.add(Assets.bitcoin)
+      app.container.watchlistStore.add(Assets.apple)
+    }
+    app.container.settingsStore.moveSection(AssetGroup.STOCKS, -1, shown = listOf(AssetGroup.CRYPTO, AssetGroup.STOCKS))
+    openTab("Portfolio")
+    waitForText("Stocks")
+
+    // Unclipped positions: the list reaches below the screen.
+    fun top(text: String) = compose.onNode(hasText(text) and isHeading()).fetchSemanticsNode().positionInRoot.y
+    fun topOf(symbol: String) = compose.onNodeWithText(symbol).fetchSemanticsNode().positionInRoot.y
+    assertTrue("Stocks first, as on the watchlist", top("Stocks") < top("Crypto"))
+    assertTrue(top("Stocks") < topOf("AAPL") && topOf("AAPL") < top("Crypto") && top("Crypto") < topOf("BTC-USD"))
   }
 
   @Test

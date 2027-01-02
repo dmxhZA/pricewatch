@@ -9,6 +9,7 @@ import app.pricewatch.data.balance.BalanceUpdate
 import app.pricewatch.data.balance.BalanceUpdater
 import app.pricewatch.data.balance.ExchangeRates
 import app.pricewatch.data.model.Asset
+import app.pricewatch.data.model.AssetGroup
 import app.pricewatch.data.model.DataException
 import app.pricewatch.data.model.Quote
 import app.pricewatch.data.store.SettingsStore
@@ -65,7 +66,20 @@ data class BalanceUiState(
   /** The last update run from this screen, to explain what it could not do. */
   val lastUpdate: BalanceUpdate? = null,
   val updateError: Boolean = false,
-)
+  /** The watchlist's section order, chosen by the user. */
+  val sectionOrder: List<AssetGroup> = AssetGroup.entries,
+) {
+  /**
+   * The rows by watchlist section, in the user's order, each in its watchlist order. Sections with
+   * nothing in them are left out, as on the watchlist.
+   */
+  val sections: List<BalanceSection> =
+    rows.groupBy { it.asset.group }.let { byGroup ->
+      AssetGroup.completeOrder(sectionOrder).mapNotNull { group -> byGroup[group]?.let { BalanceSection(group, it) } }
+    }
+}
+
+data class BalanceSection(val group: AssetGroup, val rows: List<BalanceRow>)
 
 class BalanceViewModel(
   private val watchlist: WatchlistStore,
@@ -121,6 +135,7 @@ class BalanceViewModel(
           updating = status.updating,
           lastUpdate = status.lastUpdate,
           updateError = status.error,
+          sectionOrder = settings.sectionOrder,
         )
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BalanceUiState())
