@@ -29,6 +29,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -110,9 +111,12 @@ fun BalanceScreen(
       )
       if (state.rows.isEmpty()) Note("Add assets to your watchlist first, then enter how much of each you own here.")
       // Grouped and ordered as on the watchlist.
+      // Keyed by section and asset: when the order changes, a half-typed amount stays with its asset.
       state.sections.forEach { section ->
-        SectionLabel(section.group.label)
-        section.rows.forEach { row -> AmountRow(row, state.currency, onAmountChange) }
+        key(section.group) {
+          SectionLabel(section.group.label)
+          section.rows.forEach { row -> key(row.asset.id) { AmountRow(row, state.currency, onAmountChange) } }
+        }
       }
     }
   }

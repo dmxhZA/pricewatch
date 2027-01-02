@@ -631,6 +631,32 @@ class AppFlowTest {
   }
 
   @Test
+  fun `a half-typed amount stays with its asset when the sections change order`() {
+    compose.runOnUiThread {
+      app.container.watchlistStore.add(Assets.bitcoin)
+      app.container.watchlistStore.add(Assets.apple)
+    }
+    openTab("Portfolio")
+    waitForText("BTC-USD")
+    // Crypto comes first: the first amount field is Bitcoin's.
+    compose.onAllNodes(hasSetTextAction())[0].performTextInput("1.2.3")
+    waitForText("Not a number")
+
+    // Stocks moved to the top while Portfolio stays open.
+    app.container.settingsStore.moveSection(AssetGroup.STOCKS, -1, shown = listOf(AssetGroup.CRYPTO, AssetGroup.STOCKS))
+    compose.waitForIdle()
+
+    fun y(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y
+    assertTrue("Stocks now first", y("AAPL") < y("BTC-USD"))
+    // The fields in screen order: Apple's is empty, Bitcoin's keeps the draft.
+    val fields =
+      compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().sortedBy { it.positionInRoot.y }.map {
+        it.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.EditableText) { androidx.compose.ui.text.AnnotatedString("") }.text
+      }
+    assertEquals(listOf("", "1.2.3"), fields)
+  }
+
+  @Test
   fun `edit mode hides the tabs`() {
     addEtherFromSearch()
     compose.onNodeWithContentDescription("Edit watchlist").performClick()
