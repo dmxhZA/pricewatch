@@ -29,11 +29,14 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.text.font.FontWeight
@@ -107,9 +110,27 @@ fun BalanceScreen(
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp),
       )
       if (state.rows.isEmpty()) Note("Add assets to your watchlist first, then enter how much of each you own here.")
-      state.rows.forEach { row -> AmountRow(row, state.currency, onAmountChange) }
+      // Grouped and ordered as on the watchlist.
+      // Keyed by section and asset: when the order changes, a half-typed amount stays with its asset.
+      state.sections.forEach { section ->
+        key(section.group) {
+          SectionLabel(section.group.label)
+          section.rows.forEach { row -> key(row.asset.id) { AmountRow(row, state.currency, onAmountChange) } }
+        }
+      }
     }
   }
+}
+
+/** A watchlist section's name, under "What you own". */
+@Composable
+private fun SectionLabel(text: String) {
+  Text(
+    text,
+    style = MaterialTheme.typography.labelLarge,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 2.dp).semantics { heading() },
+  )
 }
 
 @Composable
